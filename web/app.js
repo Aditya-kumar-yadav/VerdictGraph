@@ -129,6 +129,7 @@ async function forgeBridgeFetch(url, options = {}) {
       active_clauses: (v.tieredClauses || []).map(mapC),
       lifted_clauses: liftedUi,
       lifted_clause_ids: liftedUi.map((c) => c.id),
+      overridden_clause_ids: v.overriddenClauseIds || [],
       blind_spots: v.blindSpots || [],
       cycles: v.cycles || [],
       override_chain: (v.overrideChain || []).filter((h) => h.relation === "OVERRIDES").map((h) => ({ from: h.fromId, to: h.toId, from_ref: h.sourceRef })),
@@ -555,7 +556,7 @@ function inspectWireInDrawer(w) {
         </span>
         <span class="ev-file">VerdictGraph Store</span>
       </div>
-      <div class="ev-body-text">${esc(w.reason || "Deterministic Relate graph relationship")}</div>
+      <div class="ev-body-text">${esc(w.reason || "Deterministic VerdictGraph relationship")}</div>
       <pre class="cypher-pre" style="margin:8px 0;padding:10px;font-size:11px;max-height:140px;overflow:auto">${esc(cypherStr)}</pre>
       <div class="ev-tags-row" style="justify-content:space-between;align-items:center">
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -646,6 +647,7 @@ function buildScenarioFlowGraph(res, cmp) {
   const liftedIds = new Set((res.lifted_clauses || []).map((c) => c.id));
   const missingCondSet = new Set(res.missing_conditions || []);
   const overrideFromIds = new Set((res.override_chain || []).map((o) => o.from));
+  const overriddenIds = new Set(res.overridden_clause_ids || []);
   const triggerCauseConds = new Set();
   (res.winning_clauses || []).forEach((wc) => {
     (wc.triggered_by || []).forEach((cond) => {
@@ -757,14 +759,15 @@ function buildScenarioFlowGraph(res, cmp) {
         id: c.id,
         kind: "clause",
         floatTag: docTag,
+        isOverridden: overriddenIds.has(c.id),
         cardTone: isCausalClause ? "tone-cause" : "",
         clause: c,
         x: startClauseX + colIdx * colStepX,
         y: clauseY,
         headerIcon: NODE_ICONS.clause,
         headerTitle: c.id,
-        badge: c.effect,
-        badgeClass: bCls,
+        badge: overriddenIds.has(c.id) ? "OVERRIDDEN" : c.effect,
+        badgeClass: overriddenIds.has(c.id) ? "nb-doc" : bCls,
         rows: [
           {
             type: "stack",
@@ -1183,7 +1186,7 @@ function renderNodesAndWires() {
 
   graphNodes.forEach((n) => {
     const card = document.createElement("div");
-    card.className = `node-card ${n.compact ? "compact-card" : ""} ${n.verdictCard ? "verdict-card" : ""} ${n.clusterCard ? "cluster-card" : ""} ${n.cardTone || ""}`;
+    card.className = `node-card ${n.compact ? "compact-card" : ""} ${n.verdictCard ? "verdict-card" : ""} ${n.clusterCard ? "cluster-card" : ""} ${n.isOverridden ? "is-overridden" : ""} ${n.cardTone || ""}`;
     card.dataset.nodeId = n.id;
     card.style.left = `${n.x}px`;
     card.style.top = `${n.y}px`;
@@ -2999,7 +3002,7 @@ function renderUploadedDocGraph(data) {
     badgeClass: "nb-allow",
     rows: rootRows,
     footerKey: "Store",
-    footerVal: data.cache_hit ? "SHA-256 Cache" : "VerdictGraph Store",
+    footerVal: data.cache_hit ? "SHA-256 Cache" : "Forge KVS",
     footerClass: "v-muted",
   });
 

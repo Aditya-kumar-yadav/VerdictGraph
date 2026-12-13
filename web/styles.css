@@ -2994,7 +2994,8 @@ body.chat-open .float-legend {
 .float-legend {
   position: absolute;
   top: 56px;
-  right: 14px;
+  right: 16px;
+  max-width: calc(100vw - 32px);
   z-index: 15;
   display: flex;
   flex-direction: column;
@@ -4420,6 +4421,16 @@ body, html {
 .node-card.tone-deny { border-left: 3px solid #ef4444 !important; }
 .node-card.tone-allow { border-left: 3px solid #10b981 !important; }
 .node-card.tone-cause { border-left: 3px solid #f59e0b !important; }
+.node-card.is-overridden {
+  opacity: 0.62;
+  border-style: dashed !important;
+  border-color: #cbd5e1 !important;
+  background: #f8fafc !important;
+}
+.node-card.is-overridden .nc-title {
+  text-decoration: line-through;
+  color: #64748b !important;
+}
 
 .nc-head, .nc-meta, .nc-body, .nc-foot {
   background: transparent !important;

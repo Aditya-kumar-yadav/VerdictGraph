@@ -577,6 +577,17 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
   }
 
   const surviving = effectiveClauses.filter((c) => !supersededIds.has(c.id));
+  const overriddenClauseIds = new Set();
+  for (const c of effectiveClauses) {
+    for (const e of edges) {
+      if (e.from === c.id && e.type === 'OVERRIDES' && (effectiveIds.has(e.to) || liftedIds.has(e.to))) {
+        const reqsSatisfied = (c.requiredControls ?? []).every((r) => activeConditions.has(r));
+        if (c.effect !== 'ALLOW' || reqsSatisfied) {
+          overriddenClauseIds.add(e.to);
+        }
+      }
+    }
+  }
   const blindSpots = [];
 
   if (inactiveClauses.length > 0) {
@@ -770,6 +781,7 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
     inactiveClauses,
     tieredClauses,
     overrideChain: fullChain,
+    overriddenClauseIds: Array.from(overriddenClauseIds),
     requiredControls,
     missingControls,
     minimalSafeguardSet: missingControls,

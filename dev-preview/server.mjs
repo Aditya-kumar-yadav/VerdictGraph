@@ -18,7 +18,9 @@ import {
   clausesFromLlmExtraction,
   computeSha256,
   extractClausesDeterministic,
+  normalizeOcrSpacing,
   normalizeUploadedClaim,
+  passesOcrQualityGate,
 } from '../forge_src/core/document_parser.mjs';
 import {
   SEED_CLAIMS,
@@ -157,7 +159,11 @@ async function extractImageOcrText(buffer, sha, filename = 'img.png') {
       cleaned = '';
     }
   }
-  if (sha && cleaned) state.ocrCache.set(sha, cleaned);
+  cleaned = normalizeOcrSpacing(cleaned);
+  // OCR quality gate: never cache garbled or short gibberish output
+  if (sha && passesOcrQualityGate(cleaned)) {
+    state.ocrCache.set(sha, cleaned);
+  }
   return cleaned;
 }
 
@@ -361,12 +367,20 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
       provider = llmOut.provider;
     }
   } else {
+    // OCR Quality Gate before LLM fallback or SHA-256 caching
+    if (text.trim() && !passesOcrQualityGate(text)) {
+      const err = new Error(
+        `OCR quality gate rejected '${filename}' (text appears unreadable or watermarked: "${text.trim().slice(0, 48)}"). Add a Gemini Vision key in Header -> Key or upload a clean digital PDF.`,
+      );
+      err.statusCode = 422;
+      throw err;
+    }
     // PDF / Markdown / JSON / TXT: run full deterministic parser first (L1-Ln preserved)
     if (text.trim()) {
       extracted = extractClausesDeterministic({ filename, text });
     }
-    // Only call LLM fallback when deterministic extraction found 0 clauses on unstructured prose
-    if (extracted.clauses.length === 0 && text.trim() && canTryEnvLlm(byoKey)) {
+    // Only call LLM fallback on clean prose when deterministic extraction found 0 clauses
+    if (extracted.clauses.length === 0 && text.trim() && passesOcrQualityGate(text) && canTryEnvLlm(byoKey)) {
       llmOut = await runLlmWithFastEnvCircuit({
         filename,
         textFallback: text,
@@ -382,12 +396,14 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
   if (extracted.clauses.length === 0) {
     const err = new Error(
       text.trim()
-        ? `No readable policy rules found in '${filename}' (OCR only detected headings/watermark text: "${text.trim().slice(0, 48)}"). Paste a Gemini key in Header -> Key or upload a clearer image / digital PDF.`
+        ? `No readable policy rules found in '${filename}' (OCR quality gate rejected noisy/watermark text: "${text.trim().slice(0, 48)}"). Enter a Gemini Vision key in Header -> Key or upload a clean digital PDF.`
         : `No readable policy or claim text found in '${filename}'. Upload clear text/PDF or configure a working Vision API key.`,
     );
     err.statusCode = 422;
     throw err;
   }
+
+  text = normalizeOcrSpacing(text);
 
   const norm = normalizeUploadedClaim({
     filename,
@@ -593,9 +609,11 @@ function mapEvaluationForUi(actor, action, conditions) {
     conditions,
     latency_ms: ev.latencyMs,
     winning_clauses: winningUi,
-    active_clauses: (ev.tieredClauses?.length ? ev.tieredClauses : matching).map(mapClauseForUi),
+    active_clauses: (ev.tieredClauses ?? []).map(mapClauseForUi),
+    inactive_clauses: (ev.inactiveClauses ?? []).map(mapClauseForUi),
     lifted_clauses: liftedUi,
     lifted_clause_ids: liftedUi.map((c) => c.id),
+    overridden_clause_ids: ev.overriddenClauseIds ?? [],
     blind_spots: ev.blindSpots ?? [],
     cycles: ev.cycles ?? [],
     override_chain: ev.overrideChain
@@ -802,11 +820,24 @@ const server = http.createServer(async (req, res) => {
         } else {
           text = f.buffer.toString('utf8');
         }
-        const preview = extractClausesDeterministic({ filename: f.filename, text });
+        const preview = passesOcrQualityGate(text)
+          ? extractClausesDeterministic({ filename: f.filename, text })
+          : { clauses: [] };
         if (preview.clauses.length === 0) {
+          const isImg = /\.(png|jpe?g|webp)$/i.test(f.filename);
+          const hasVision = Boolean(resolveProviderFromKey(byoKey, process.env));
+          if (isImg && hasVision) {
+            return sendJson(res, 200, {
+              ok: true,
+              filename: f.filename,
+              clause_count: 1,
+              cache_hit: false,
+              engine: 'gemini-vision-ready',
+            });
+          }
           return sendJson(res, 422, {
             ok: false,
-            detail: `No readable text found in '${f.filename}'.`,
+            detail: `No readable rules found in '${f.filename}' (OCR quality gate rejected noisy text). Add a Gemini Vision key in Key or upload a clean digital PDF.`,
           });
         }
         return sendJson(res, 200, {

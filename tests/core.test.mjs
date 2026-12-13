@@ -4,7 +4,9 @@ import {
   buildJiraVerdictAdf,
   extractClausesDeterministic,
   inferClaimFromJiraIssue,
+  normalizeOcrSpacing,
   normalizeUploadedClaim,
+  passesOcrQualityGate,
   stripConfluenceStorageHtml,
   verifyCitationsFailClosed,
 } from '../forge_src/core/document_parser.mjs';
@@ -381,4 +383,136 @@ test('extractJsonObject parses markdown-fenced and prose-wrapped Vision LLM outp
   assert.equal(gemAqCfg.provider, 'gemini');
   assert.equal(gemAqCfg.model, 'gemini-3.5-flash-lite');
   assert.match(gemAqCfg.endpoint, /gemini-3\.5-flash-lite:generateContent$/);
+});
+
+test('Pillar 1 & 2 edge cases: OCR spacing/IDs, inactive DENY trigger, POL-4.4 overrides POL-4.3, and conflict/citation gates', () => {
+  // 1. Restore OCR spacing around parens & preserve explicit POL-4.3 ID without hallucinating VerifiedProvider
+  const spaced = normalizeOcrSpacing('ClausePOL-4.3(EUDATAEXPORT): Contractors shall not export GDPR data without DPA_EXECUTED.');
+  assert.match(spaced, /^Clause POL-4\.3 \(EUDATAEXPORT\):/);
+  const parsedPol = extractClausesDeterministic({ filename: 'EU_Policy.pdf', text: spaced });
+  assert.equal(parsedPol.clauses[0].id, 'POL-4.3');
+  assert.equal(parsedPol.clauses[0].actor, 'Contractor');
+  assert.equal(parsedPol.clauses[0].whenControls.includes('RegionIsEU'), true);
+  assert.equal(parsedPol.clauses[0].requiredControls.includes('DPA_EXECUTED'), true);
+  assert.equal(passesOcrQualityGate(spaced), true);
+  assert.equal(passesOcrQualityGate("sEcURrry POLICY ROCKETLAWYER' Le..."), false);
+
+  // Neutral document with no known actor/control sets Unspecified & [] (zero fake defaults)
+  const neutralClaim = normalizeUploadedClaim({
+    filename: 'notes.txt',
+    text: 'Quarterly workspace planning memo for internal review.',
+    geminiJson: null,
+  });
+  assert.equal(neutralClaim.claim.actor, 'Unspecified');
+  assert.equal(neutralClaim.claim.action, 'Unspecified');
+  assert.deepEqual(neutralClaim.claim.evidenceFlags, []);
+
+  // 2. Inactive DENY rule when RegionIsEU trigger is OFF; multi-hop override POL-4.4 -> POL-4.3 flips DENIED <-> ALLOWED
+  const gdprClauses = [
+    {
+      id: 'POL-4.1',
+      title: 'Baseline Export Permission',
+      sourceDoc: 'Global.md',
+      lineRange: 'L1-L4',
+      verbatimQuote: 'Contractors may export analytics metrics.',
+      actor: 'Contractor',
+      actors: ['Contractor'],
+      action: 'EXPORT_PII',
+      actions: ['EXPORT_PII'],
+      effect: 'ALLOW',
+      priority: 40,
+      requiredControls: [],
+      whenControls: [],
+      unlessControls: [],
+    },
+    {
+      id: 'POL-4.3',
+      title: 'EU Data Export Prohibition',
+      sourceDoc: 'EU_GDPR.md',
+      lineRange: 'L10-L14',
+      verbatimQuote: 'When RegionIsEU, Contractors shall not export EU PII.',
+      actor: 'Contractor',
+      actors: ['Contractor'],
+      action: 'EXPORT_PII',
+      actions: ['EXPORT_PII'],
+      effect: 'DENY',
+      priority: 80,
+      requiredControls: [],
+      whenControls: ['RegionIsEU'],
+      unlessControls: [],
+    },
+    {
+      id: 'POL-4.4',
+      title: 'CISO & DPA Override',
+      sourceDoc: 'EU_Exception.md',
+      lineRange: 'L2-L8',
+      verbatimQuote: 'Contractors may export EU PII with WrittenCISOApproval and DPA_EXECUTED, overriding POL-4.3.',
+      actor: 'Contractor',
+      actors: ['Contractor'],
+      action: 'EXPORT_PII',
+      actions: ['EXPORT_PII'],
+      effect: 'ALLOW',
+      priority: 115,
+      requiredControls: ['WrittenCISOApproval', 'DPA_EXECUTED'],
+      whenControls: ['RegionIsEU'],
+      unlessControls: [],
+    },
+  ];
+  const gdprEdges = [
+    { id: 'e-ov-43', from: 'POL-4.3', to: 'POL-4.1', type: 'OVERRIDES', label: 'EU GDPR overrides baseline' },
+    { id: 'e-ov-44', from: 'POL-4.4', to: 'POL-4.3', type: 'OVERRIDES', label: 'Safeguard override' },
+  ];
+
+  // RegionIsEU OFF -> POL-4.3 & POL-4.4 are inactive -> POL-4.1 ALLOW wins, ZERO DENIED wires
+  const euOff = evaluateClaim(
+    { issueKey: 'EU-0', actor: 'Contractor', action: 'EXPORT_PII', evidenceFlags: [] },
+    gdprClauses,
+    gdprEdges,
+  );
+  assert.equal(euOff.verdict, 'ALLOWED');
+  assert.equal(euOff.inactiveClauses.some((c) => c.id === 'POL-4.3'), true);
+  assert.equal(euOff.winningClauses.some((c) => c.id === 'POL-4.3'), false);
+
+  // RegionIsEU ON, safeguards OFF -> POL-4.3 overrides check -> DENIED (missing WrittenCISOApproval, DPA_EXECUTED)
+  const euBlocked = evaluateClaim(
+    { issueKey: 'EU-1', actor: 'Contractor', action: 'EXPORT_PII', evidenceFlags: ['RegionIsEU'] },
+    gdprClauses,
+    gdprEdges,
+  );
+  assert.equal(euBlocked.verdict, 'DENIED');
+  assert.deepEqual(euBlocked.missingControls, ['WrittenCISOApproval', 'DPA_EXECUTED']);
+  assert.equal(euBlocked.overriddenClauseIds.includes('POL-4.3'), false);
+
+  // RegionIsEU ON + WrittenCISOApproval + DPA_EXECUTED ON -> POL-4.4 overrides & strikes through POL-4.3 -> ALLOWED
+  const euAllowed = evaluateClaim(
+    {
+      issueKey: 'EU-2',
+      actor: 'Contractor',
+      action: 'EXPORT_PII',
+      evidenceFlags: ['RegionIsEU', 'WrittenCISOApproval', 'DPA_EXECUTED'],
+    },
+    gdprClauses,
+    gdprEdges,
+  );
+  assert.equal(euAllowed.verdict, 'ALLOWED');
+  assert.equal(euAllowed.overriddenClauseIds.includes('POL-4.3'), true);
+
+  // 3. True AMBIGUOUS_CONFLICT when equal ALLOW vs DENY fire with NO OVERRIDES edge
+  const conflictingClauses = [
+    { ...gdprClauses[0], id: 'C-ALLOW', priority: 50 },
+    { ...gdprClauses[1], id: 'C-DENY', priority: 50, whenControls: [] },
+  ];
+  const conflictRes = evaluateClaim(
+    { issueKey: 'CONF-1', actor: 'Contractor', action: 'EXPORT_PII', evidenceFlags: [] },
+    conflictingClauses,
+    [],
+  );
+  assert.equal(conflictRes.verdict, 'AMBIGUOUS_CONFLICT');
+
+  // 4. Fail-closed citation verifier rejects non-existent cited clause ID
+  const ghostVerdict = structuredClone(euAllowed);
+  ghostVerdict.governingClause = { ...gdprClauses[2], id: 'POL-GHOST-999' };
+  const ghostCheck = verifyCitationsFailClosed(ghostVerdict, gdprClauses);
+  assert.equal(ghostCheck.verified, false);
+  assert.match(ghostCheck.errors[0], /does not exist/);
 });

@@ -15,7 +15,8 @@ const META_LINE_RE = /^-\s+\*\*(.+?):\*\*\s+(.+?)\s*$/;
 const SECTION_RE = /^##\s+(?!Clause\b)(.+?)\s*$/i;
 const CLAUSE_HEADING_RE =
   /^#{2,3}\s+(?:\[([A-Za-z0-9_.-]+)\]\s+(.+?)|Clause\s+([A-Za-z0-9_.-]+)\s*[:\-—]\s*(.+?)|([A-Z]{2,10}-[A-Za-z0-9_.-]+)\s*[:\-—]\s*(.+?))\s*$/i;
-const INLINE_BRACKET_ID_RE = /\[([A-Z]{2,10}-[A-Z0-9.-]{1,16})\]/;
+const INLINE_BRACKET_ID_RE = /\[([A-Z]{2,10}-(?:Art\d+(?:\.\d+)?|[A-Z0-9.-]{1,16}))\]/i;
+const INLINE_EXPLICIT_ID_RE = /^(?:Clause\s+|Section\s+)?([A-Z]{2,10}-(?:Art\d+(?:\.\d+)?|[A-Z0-9.-]+))(?=\s*(?:[:\-—(]|\s|$))/i;
 const OVERRIDE_ITEM_RE = /^([A-Za-z0-9_.-]+)(?:\s*\((.+)\))?$/;
 const INLINE_OVERRIDE_RE = /\b(?:overrides?|supersedes?)\b[:\s]+([^\n;]+)/gi;
 const CLAUSE_ID_TOKEN_RE = /^(?:[A-Z]{2,10}-[A-Za-z0-9.-]+|\d+(?:\.\d+)+)$/i;
@@ -38,6 +39,16 @@ const DOMAIN_EVIDENCE_HINT_RE =
 
 const ERRATIC_OCR_CASE_RE = /\b[A-Za-z]*(?:[a-z][A-Z][a-z]{1,2}[A-Z]|[A-Z]{2,}[a-z]{1,2}[A-Z])[A-Za-z]*\b/;
 
+export function normalizeOcrSpacing(text = '') {
+  return String(text || '')
+    .replace(/\bClause([A-Z]{2,10}-(?:Art\d+(?:\.\d+)?|[A-Z0-9.-]+))/gi, 'Clause $1')
+    .replace(/([A-Za-z0-9])\(/g, '$1 (')
+    .replace(/\)([A-Za-z0-9])/g, ') $1')
+    .replace(/([A-Za-z]):([A-Za-z])/g, '$1: $2')
+    .replace(/([a-z])\.([A-Z][a-z]{2,})/g, '$1. $2')
+    .replace(/[ \t]{2,}/g, ' ');
+}
+
 export function isGarbledOcrText(flat = '') {
   const s = String(flat || '').trim();
   if (!s || !/\s/.test(s)) return true;
@@ -59,6 +70,12 @@ export function isGarbledOcrText(flat = '') {
   const alnumCount = (nonWsChars.match(/[A-Za-z0-9]/g) || []).length;
   if (nonWsChars.length > 0 && alnumCount / nonWsChars.length < 0.65) return true;
   return false;
+}
+
+export function passesOcrQualityGate(text = '') {
+  const flat = normalizeOcrSpacing(text).replace(/\s+/g, ' ').trim();
+  if (flat.length < 24) return false;
+  return !isGarbledOcrText(flat);
 }
 
 const EXPLICIT_DENY_RE =
@@ -122,7 +139,7 @@ const ACTOR_KEYWORDS = {
 const ACTION_KEYWORDS = {
   SETTLE_CLAIM: [/\bsettle_claim\b/i, /\bfast-track settlement\b/i, /\boutpatient medical claims\b/i, /\bsettle(?:ment)? claims?\b/i],
   EXPORT_LEDGER: [/\bexport_ledger\b/i, /\bsettlement ledgers?\b/i, /\bcardholder records?\b/i, /\bexport .*ledger\b/i],
-  EXPORT_PII: [/\bexport_pii\b/i, /\bexportcustomerpii\b/i, /\bexport(?:ing)? (?:eu )?(?:customer )?(?:pii|personal data)\b/i, /\bprivacy risks?\b/i],
+  EXPORT_PII: [/\bexport_pii\b/i, /\bexportcustomerpii\b/i, /\bexport(?:ing)?\s+(?:(?:eu|uk|customer|gdpr)\s+)*(?:pii|personal data)\b/i, /\bprivacy risks?\b/i],
   ProcessPersonalData: [/\bpersonal data\b/i, /\bdata protection\b/i, /\buk gdpr\b/i, /\bgdpr\b/i],
   HandleCredentials: [/\bpasswords?\b/i, /\bpassphrases?\b/i, /\bcredentials?\b/i, /\bauthentication\b/i],
   ProtectSystems: [/\binformation security\b/i, /\bit systems?\b/i, /\bworkstations?\b/i, /\blaptops?\b/i],
@@ -144,9 +161,12 @@ const CONDITION_KEYWORDS = {
   INVOICE_VERIFIED: [/\binvoice_verified\b/i, /\binvoice verified\b/i],
   MANAGER_APPROVAL: [/\bmanager_approval\b/i, /\bmanagerapproval\b/i, /\bmanager approval\b/i],
   SOC2TypeIIValid: [/\bsoc2typeiivalid\b/i, /\bsoc ?2\b/i, /\bdue diligence\b/i],
+  ZeroTrustVPN: [/\bzerotrustvpn\b/i, /\bvpn\b/i],
+};
+
+const TRIGGER_KEYWORDS = {
   RegionIsEU: [/\bregioniseu\b/i, /\beuropean\b/i, /\bgdpr\b/i, /\beea\b/i],
   EmergencyIncidentDeclared: [/\bemergencyincidentdeclared\b/i, /\bemergency\b/i, /\boutage\b/i],
-  ZeroTrustVPN: [/\bzerotrustvpn\b/i, /\bvpn\b/i],
 };
 
 export function computeSha256(content) {
@@ -565,7 +585,7 @@ export function parseFreeformDocument({
   ownerTeam = 'Risk & Governance',
   pageNum = null,
 }) {
-  const rawText = String(text || '');
+  const rawText = normalizeOcrSpacing(String(text || ''));
   const stem = path.parse(filename).name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toUpperCase() || 'DOC';
   const cleanedText = cleanDocumentNoise(rawText);
   const hasMdClauses = /^#{2,3}\s+/m.test(rawText);
@@ -669,11 +689,15 @@ export function parseFreeformDocument({
     } else {
       const headingMatch = CLAUSE_HEADING_RE.exec(firstLine);
       const inlineBr = INLINE_BRACKET_ID_RE.exec(firstLine);
+      const inlineExp = INLINE_EXPLICIT_ID_RE.exec(firstLine);
       if (headingMatch) {
         cid = (headingMatch[1] || headingMatch[3] || headingMatch[5] || `${deriveClausePrefix(stem, secName, bodyText)}-${idx}`).trim();
         heading = (headingMatch[2] || headingMatch[4] || headingMatch[6] || cid).trim();
       } else if (inlineBr) {
         cid = inlineBr[1];
+        heading = firstLine.slice(0, 64).replace(/^#+\s*/, '').trim() || cid;
+      } else if (inlineExp) {
+        cid = inlineExp[1];
         heading = firstLine.slice(0, 64).replace(/^#+\s*/, '').trim() || cid;
       } else {
         cid = `${deriveClausePrefix(stem, secName, bodyText)}-${idx}`;
@@ -729,10 +753,10 @@ export function parseFreeformDocument({
     }
     const fallbackActor =
       defaultActor ||
-      (/\b(?:medical|outpatient|claim)\b/i.test(bodyLow) ? 'VerifiedProvider' : 'Organization');
+      (/\b(?:medical|outpatient|claim)\b/i.test(bodyLow) ? 'VerifiedProvider' : 'Unspecified');
     const fallbackAction =
       defaultAction ||
-      (/\b(?:medical|outpatient|claim)\b/i.test(bodyLow) ? 'SETTLE_CLAIM' : 'ComplyWithPolicy');
+      (/\b(?:medical|outpatient|claim)\b/i.test(bodyLow) ? 'SETTLE_CLAIM' : 'Unspecified');
 
     if (actors.length === 0 && inferredActor) actors.push(inferredActor);
     if (actions.length === 0 && inferredAction) actions.push(inferredAction);
@@ -760,6 +784,11 @@ export function parseFreeformDocument({
     }
 
     const whenControls = [];
+    Object.entries(TRIGGER_KEYWORDS).forEach(([tk, pats]) => {
+      if (pats.some((p) => p.test(bodyLow)) && !whenControls.includes(tk)) {
+        whenControls.push(tk);
+      }
+    });
     INLINE_WHEN_RE.lastIndex = 0;
     let wm;
     while ((wm = INLINE_WHEN_RE.exec(bodyText)) !== null) {
@@ -858,7 +887,7 @@ export function extractClausesDeterministic({
   ownerName = 'Compliance Owner',
   ownerTeam = 'Risk & Governance',
 }) {
-  const raw = String(text || '');
+  const raw = normalizeOcrSpacing(String(text || ''));
   const lower = filename.toLowerCase();
 
   if (lower.endsWith('.json') || (/^\s*\{[\s\S]*"clauses"\s*:/.test(raw))) {
@@ -1006,8 +1035,8 @@ export function normalizeUploadedClaim({ filename = 'upload.png', text = '', gem
         issueKey: geminiJson.claimId || `CLM-${sha256.slice(0, 4).toUpperCase()}`,
         summary: geminiJson.summary || text.trim().slice(0, 72) || filename,
         domain: geminiJson.phiPresent ? 'Healthcare Compliance' : 'Insurance Claims',
-        actor: Array.isArray(geminiJson.actors) && geminiJson.actors[0] ? geminiJson.actors[0] : 'Organization',
-        action: Array.isArray(geminiJson.actions) && geminiJson.actions[0] ? geminiJson.actions[0] : 'ComplyWithPolicy',
+        actor: Array.isArray(geminiJson.actors) && geminiJson.actors[0] ? geminiJson.actors[0] : 'Unspecified',
+        action: Array.isArray(geminiJson.actions) && geminiJson.actions[0] ? geminiJson.actions[0] : 'Unspecified',
         amount: geminiJson.amount || null,
         crossBorder: Boolean(geminiJson.crossBorder),
         phiPresent: Boolean(geminiJson.phiPresent),
@@ -1030,13 +1059,15 @@ export function normalizeUploadedClaim({ filename = 'upload.png', text = '', gem
     ? 'ReleaseEngineer'
     : /contractor/i.test(lower)
       ? 'Contractor'
-      : /\bstaff\b/i.test(lower)
-        ? 'Staff'
-        : /\bemployer\b/i.test(lower)
-          ? 'Employer'
-          : hasMedicalClaim
-            ? 'VerifiedProvider'
-            : 'Organization';
+      : /\ball\s+staff\b/i.test(lower)
+        ? 'All Staff'
+        : /\bstaff\b/i.test(lower)
+          ? 'Staff'
+          : /\bemployer\b/i.test(lower)
+            ? 'Employer'
+            : hasMedicalClaim
+              ? 'VerifiedProvider'
+              : 'Unspecified';
   const detectedAction = /ledger|pci/i.test(lower)
     ? 'EXPORT_LEDGER'
     : /export.*pii/i.test(lower)
@@ -1045,7 +1076,7 @@ export function normalizeUploadedClaim({ filename = 'upload.png', text = '', gem
         ? 'ProcessPersonalData'
         : hasMedicalClaim
           ? 'SETTLE_CLAIM'
-          : 'ComplyWithPolicy';
+          : 'Unspecified';
 
   return {
     mode: 'deterministic-zero-key',
@@ -1057,7 +1088,9 @@ export function normalizeUploadedClaim({ filename = 'upload.png', text = '', gem
         ? 'FinTech Release'
         : /gdpr|security policy|staff|employer/i.test(lower)
           ? 'Information Security'
-          : 'Insurance Claims',
+          : hasMedicalClaim
+            ? 'Insurance Claims'
+            : 'General Compliance',
       actor: detectedActor,
       action: detectedAction,
       amount: amountMatch ? amountMatch[0] : null,

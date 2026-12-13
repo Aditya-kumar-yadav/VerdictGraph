@@ -2,9 +2,6 @@ app:
   id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
   runtime:
     name: nodejs22.x
-  rovo:
-    name: VerdictGraph Compliance Officer
-    description: Deterministic multi-hop policy, claims, and compliance contradiction debugger powered by Teamwork Graph, Vision OCR, and Atlassian MCP.
 
 modules:
   jira:globalPage:
