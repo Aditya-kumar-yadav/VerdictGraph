@@ -4643,3 +4643,203 @@ input::placeholder, textarea::placeholder { color: #94a3b8 !important; }
 .eq-bar.is-lit, .eq-bar.is-head { background: #0f172a !important; box-shadow: none !important; }
 .ingest-stage-pill.is-active, .ingest-stage-pill.is-done { background: #ffffff !important; border-color: #0f172a !important; }
 
+
+
+/* ==========================================================================
+   HIGH-CONTRAST TEXT & CONSISTENT ALL-WHITE SURFACE POLISH
+   ========================================================================== */
+* {
+  scrollbar-color: #cbd5e1 transparent !important;
+}
+
+/* Force crisp dark slate text on ALL white/light panels, solver messages & cards */
+.mono-pill strong,
+.doc-row-text strong,
+.dh-title,
+.dh-foot,
+.doc-rule-card,
+.ev-name,
+.ev-row-title strong,
+.solver-titles strong,
+.chat-welcome h4,
+.chat-bot-ans,
+.proof-id-grp strong,
+.proof-card strong,
+.cmp-side-name,
+.fv-label,
+.fv-heading,
+.fv-mini-ev-top strong,
+.upill-meta strong,
+.cp-ws-badge,
+.cp-head-title h3,
+.jsplit-top strong,
+.clash-side strong,
+.up-title-block h3,
+.up-header h3,
+.bench-kpi strong,
+.bench-kpi.is-win strong {
+  color: #0f172a !important;
+}
+
+.proof-quote,
+.fv-kv-v,
+.fv-cypher-pre,
+.prev-text,
+.cypher-pre,
+.proof-cypher-details pre,
+.jsplit-cite,
+.jsplit-quote,
+.ev-body-text,
+.chat-telemetry,
+.chat-telemetry-row,
+.proof-role,
+.proof-src,
+.fv-mini-ev-txt {
+  color: #334155 !important;
+}
+
+.chat-key-lbl,
+.proof-heading,
+.dd-caption,
+.fv-kv-k,
+.fv-cite,
+.ev-file,
+.bench-kpi span,
+.chat-thinking {
+  color: #64748b !important;
+}
+
+/* Status pills & badges on light backgrounds */
+.dd-tag, .bento-pill, .fv-chip, .proof-eff, .cmp-side-verdict {
+  background: #f1f5f9 !important;
+  color: #334155 !important;
+  border: 1px solid #e2e8f0 !important;
+}
+.bento-pill.is-red, .dd-tag.t-red, .proof-card.is-deny .proof-eff, .cmp-side.is-deny .cmp-side-verdict, .jsplit-badge.is-fp {
+  background: #fef2f2 !important;
+  color: #b91c1c !important;
+  border-color: #fecaca !important;
+}
+.bento-pill.is-amber, .dd-tag.t-amber, .proof-card.is-require .proof-eff, .cmp-side.is-conflict .cmp-side-verdict {
+  background: #fffbeb !important;
+  color: #b45309 !important;
+  border-color: #fde68a !important;
+}
+.bento-pill.is-green, .dd-tag.t-green, .jsplit-badge.is-ok, .proof-card.is-allow .proof-eff, .cmp-side.is-allow .cmp-side-verdict {
+  background: #ecfdf5 !important;
+  color: #047857 !important;
+  border-color: #a7f3d0 !important;
+}
+.bento-pill.is-hi {
+  background: #0f172a !important;
+  color: #ffffff !important;
+  border-color: #0f172a !important;
+}
+
+.chat-verdict-dot {
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  border: 1px solid #e2e8f0 !important;
+}
+.chat-verdict-dot.is-deny {
+  background: #fef2f2 !important;
+  color: #b91c1c !important;
+  border-color: #fecaca !important;
+}
+.chat-verdict-dot.is-allow {
+  background: #ecfdf5 !important;
+  color: #047857 !important;
+  border-color: #a7f3d0 !important;
+}
+.chat-verdict-dot.is-conflict {
+  background: #fffbeb !important;
+  color: #b45309 !important;
+  border-color: #fde68a !important;
+}
+
+.proof-chain-strip {
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  border: 1px solid #e2e8f0 !important;
+}
+
+.proof-cypher-details summary {
+  color: #475569 !important;
+}
+.proof-cypher-details summary:hover {
+  color: #0f172a !important;
+}
+
+.chat-action-chip.is-fix {
+  background: #ecfdf5 !important;
+  color: #047857 !important;
+  border: 1px solid #a7f3d0 !important;
+}
+.chat-action-chip.is-fix:hover {
+  background: #d1fae5 !important;
+  color: #065f46 !important;
+}
+.chat-action-chip.is-cycle {
+  background: #fef2f2 !important;
+  color: #b91c1c !important;
+  border: 1px solid #fecaca !important;
+}
+.chat-action-chip:hover, .proof-cypher-copy:hover, .chat-guide-btn:hover {
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+.chat-guide-btn span, .proof-cypher-copy {
+  color: #0f172a !important;
+}
+
+/* Fix double-box inside Solver Composer & ensure clean bottom fit */
+.solver-card {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+}
+.solver-head {
+  border-bottom: 1px solid #f1f5f9 !important;
+}
+.solver-composer {
+  background: #f8fafc !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 14px !important;
+  margin: 0 12px 14px !important;
+  padding: 8px 10px 8px 12px !important;
+}
+.solver-composer:focus-within {
+  background: #ffffff !important;
+  border-color: #0f172a !important;
+}
+.solver-composer input,
+.doc-dd-search input,
+.float-ask-bar input {
+  background: transparent !important;
+  border: none !important;
+  color: #0f172a !important;
+  box-shadow: none !important;
+}
+.cap-icon-btn {
+  background: #ffffff !important;
+  color: #334155 !important;
+  border: 1px solid #e2e8f0 !important;
+}
+.cap-icon-btn:hover, .cap-icon-btn.active {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+.cap-send-circle {
+  background: #0f172a !important;
+  color: #ffffff !important;
+  border: none !important;
+  width: 30px !important;
+  height: 30px !important;
+}
+
+.hold-btn, .hold-base-txt {
+  background: #fef2f2 !important;
+  color: #b91c1c !important;
+  border-color: #fecaca !important;
+}
+.hold-btn-danger .hold-fill-txt { color: #ffffff !important; }
