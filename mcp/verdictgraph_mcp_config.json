@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "verdictgraph-atlassian": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://mcp.atlassian.com/v1/sse"
+      ],
+      "description": "Connects Claude Desktop, Cursor, or VS Code to Atlassian MCP + VerdictGraph rovo:mcp actions (evaluate-claim, trace-overrides, check-teamwork-owners, export-audit-memo, audit-policy-conflicts)."
+    }
+  }
+}
