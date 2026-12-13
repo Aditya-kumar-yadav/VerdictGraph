@@ -91,33 +91,50 @@ async function runLlmWithFastEnvCircuit({ filename, textFallback, base64Image, m
 async function extractWindowsOcr(buffer, filename = 'img.png') {
   if (process.platform !== 'win32') return '';
   const ext = path.extname(filename) || '.png';
-  const tmpPath = path.join(os.tmpdir(), `vg_ocr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`);
+  const tag = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const tmpPath = path.join(os.tmpdir(), `vg_ocr_${tag}${ext}`);
+  const upPath = path.join(os.tmpdir(), `vg_ocr_${tag}_up.png`);
   try {
     await fs.writeFile(tmpPath, buffer);
     const safePath = tmpPath.replace(/'/g, "''");
+    const safeUp = upPath.replace(/'/g, "''");
     const psScript = [
       'Add-Type -AssemblyName System.Runtime.WindowsRuntime;',
+      'Add-Type -AssemblyName System.Drawing;',
       '$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime];',
       '$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime];',
       '$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType=WindowsRuntime];',
       "function Await($t, $r) { $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetParameters().Count -eq 1 })[0].MakeGenericMethod($r); $tk = $m.Invoke($null, @($t)); $tk.Wait(); return $tk.Result };",
-      `$f = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('${safePath}')) ([Windows.Storage.StorageFile]);`,
-      '$s = Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]);',
-      '$d = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder]);',
-      '$b = Await ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]);',
+      "function RunOcr($p) { $f = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($p)) ([Windows.Storage.StorageFile]); $s = Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); $d = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder]); $b = Await ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); $r = Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult]); $s.Dispose(); return (($r.Lines | ForEach-Object { $_.Text }) -join \"`n\").Trim() };",
       '$e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages();',
       'if ($null -eq $e) { exit 0 };',
-      '$r = Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult]);',
-      '$r.Lines | ForEach-Object { $_.Text }',
+      `$rawTxt = RunOcr '${safePath}';`,
+      `$img = [System.Drawing.Image]::FromFile('${safePath}');`,
+      'if ($img.Width -lt 1500 -or $rawTxt.Length -lt 80) {',
+      '  $scale = if ($img.Width -lt 800) { 3 } else { 2 };',
+      '  $nw = [int]([Math]::Min(3200, $img.Width * $scale)); $nh = [int]([Math]::Min(3200, $img.Height * $scale));',
+      '  $bmp = New-Object System.Drawing.Bitmap($nw, $nh);',
+      '  $g = [System.Drawing.Graphics]::FromImage($bmp);',
+      '  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic;',
+      '  $g.Clear([System.Drawing.Color]::White);',
+      '  $g.DrawImage($img, 0, 0, $nw, $nh);',
+      '  $g.Dispose();',
+      `  $bmp.Save('${safeUp}', [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose();`,
+      `  $upTxt = RunOcr '${safeUp}';`,
+      '  if ($upTxt.Length -gt $rawTxt.Length) { $rawTxt = $upTxt }',
+      '};',
+      '$img.Dispose();',
+      'Write-Output $rawTxt; [Environment]::Exit(0)',
     ].join(' ');
     const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-Command', psScript], {
-      timeout: 12000,
+      timeout: 14000,
     });
     return String(stdout || '').trim();
   } catch {
     return '';
   } finally {
     await fs.unlink(tmpPath).catch(() => {});
+    await fs.unlink(upPath).catch(() => {});
   }
 }
 
@@ -361,7 +378,9 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
 
   if (extracted.clauses.length === 0) {
     const err = new Error(
-      `No readable policy or claim text found in '${filename}'. Upload clear text/PDF or configure a working Vision API key.`,
+      text.trim()
+        ? `No readable policy rules found in '${filename}' (OCR only detected headings/watermark text: "${text.trim().slice(0, 48)}"). Paste a Gemini key in Header -> Key or upload a clearer image / digital PDF.`
+        : `No readable policy or claim text found in '${filename}'. Upload clear text/PDF or configure a working Vision API key.`,
     );
     err.statusCode = 422;
     throw err;
@@ -865,7 +884,10 @@ const server = http.createServer(async (req, res) => {
     const filePath = path.join(WEB_DIR, rel);
     const bytes = await fs.readFile(filePath);
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-store, max-age=0',
+    });
     res.end(bytes);
   } catch (err) {
     sendJson(res, err?.statusCode || 404, { detail: err?.message || 'Not found', error: err?.message || 'Not found' });

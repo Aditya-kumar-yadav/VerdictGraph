@@ -222,8 +222,8 @@ async function forgeBridgeFetch(url, options = {}) {
         file_name: c.sourceDoc || filename,
         line_ref: c.lineRange || "L1-L5",
         text: c.verbatimQuote || c.title,
-        actors: c.actors?.length ? c.actors : [c.actor || "VerifiedProvider"],
-        actions: c.actions?.length ? c.actions : [c.action || "SETTLE_CLAIM"],
+        actors: c.actors?.length ? c.actors : [c.actor || "Organization"],
+        actions: c.actions?.length ? c.actions : [c.action || "ComplyWithPolicy"],
         requires: c.requiredControls || [],
         when: c.whenControls || [],
         triggered_by: c.whenControls || [],
@@ -235,13 +235,13 @@ async function forgeBridgeFetch(url, options = {}) {
         file_name: filename,
         clause_count: clauses.length || 1,
         cache_hit: Boolean(ext.cacheHit),
-        preview_text: textFallback || `Compiled ${clauses.length} rules from ${filename}`,
+        preview_text: textFallback || `Compiled ${clauses.length} rule${clauses.length === 1 ? "" : "s"} from ${filename}`,
         uploaded_doc: { file: filename, title: filename, clauses },
         uploaded_docs: [{ file: filename, clause_count: clauses.length || 1 }],
         focus: {
-          actor: ext.claim?.actor || "VerifiedProvider",
-          action: ext.claim?.action || "SETTLE_CLAIM",
-          conditions: ext.claim?.evidenceFlags || ["INVOICE_VERIFIED"],
+          actor: ext.claim?.actor || "Organization",
+          action: ext.claim?.action || "ComplyWithPolicy",
+          conditions: ext.claim?.evidenceFlags || [],
         },
       };
     }
@@ -529,7 +529,7 @@ function buildWireCypher(w) {
   if (w.label === "CAUSES_DENY" || w.label === "RESOLVES") {
     return `MATCH (c:Clause)-[r:REQUIRES|UNLESS]->(cond:Condition {name: "${condName}"})\nRETURN c.id, type(r) AS relationship, cond.name, c.effect, c.line_ref;`;
   }
-  return `// Active scenario evaluation in data/policies.rl\n` + (currentState.lastRes?.cypher || `MATCH (c:Clause {id: "${fromId}"}) RETURN c;`);
+  return `// Active scenario evaluation in VerdictGraph Store\n` + (currentState.lastRes?.cypher || `MATCH (c:Clause {id: "${fromId}"}) RETURN c;`);
 }
 
 function inspectWireInDrawer(w) {
@@ -553,7 +553,7 @@ function inspectWireInDrawer(w) {
           <span class="ev-name">${esc(cleanFrom)} —[${esc(w.label)}]→ ${esc(cleanTo)}</span>
           <span class="ev-dot ${isRisk ? "red" : "green"}"></span>
         </span>
-        <span class="ev-file">policies.rl</span>
+        <span class="ev-file">VerdictGraph Store</span>
       </div>
       <div class="ev-body-text">${esc(w.reason || "Deterministic Relate graph relationship")}</div>
       <pre class="cypher-pre" style="margin:8px 0;padding:10px;font-size:11px;max-height:140px;overflow:auto">${esc(cypherStr)}</pre>
@@ -3193,7 +3193,7 @@ function renderUploadedDocGraph(data) {
     badge: "INDEXED",
     badgeClass: "nb-allow",
     rows: [
-      { key: "Extracted", value: `${clauses.length} rules compiled`, valClass: "v-green", inPort: "in-verdict", portColor: "p-green" },
+      { key: "Extracted", value: `${clauses.length} rule${clauses.length === 1 ? "" : "s"} compiled`, valClass: "v-green", inPort: "in-verdict", portColor: "p-green" },
     ],
     subLabel: "Next Step",
     subRows: [

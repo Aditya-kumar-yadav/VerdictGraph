@@ -248,7 +248,7 @@ Contractors shall not export EU PII unless ObtainingConsent is satisfied.`;
   assert.equal(brParsed.clauses[0].action, 'DiscloseConfidentialInformation');
   assert.equal(brParsed.clauses[0].unlessControls.includes('ObtainingConsent'), true);
 
-  // Garbage / empty / mangled OCR input must return zero clauses (no fabricated fallback)
+  // Garbage / empty / mangled / watermark-only OCR input must return zero clauses (no fabricated fallback)
   const emptyRes = extractClausesDeterministic({ filename: 'noise.txt', text: '12345\n....\n' });
   assert.equal(emptyRes.clauses.length, 0);
   const ocrGarbage = extractClausesDeterministic({
@@ -256,6 +256,21 @@ Contractors shall not export EU PII unless ObtainingConsent is satisfied.`;
     text: 'lownrtyedoefdltrrcdrrxeih\ntinecegdgkmsonnlfcroedvoinopoomwrn',
   });
   assert.equal(ocrGarbage.clauses.length, 0);
+  const watermarkHeader = extractClausesDeterministic({
+    filename: 'images.jpg',
+    text: "sEcURrry POLICY ROCKETLAWYER' Le...",
+  });
+  assert.equal(watermarkHeader.clauses.length, 0);
+
+  // Non-healthcare UK GDPR / Security Policy must never hallucinate VerifiedProvider
+  const gdprPolicy = extractClausesDeterministic({
+    filename: 'Security_Policy.md',
+    text: 'Staff shall not share personal data externally without CISO_SIGNOFF.',
+  });
+  assert.equal(gdprPolicy.clauses.length, 1);
+  assert.equal(gdprPolicy.clauses[0].actor, 'Staff');
+  assert.equal(gdprPolicy.clauses[0].action, 'ProcessPersonalData');
+  assert.notEqual(gdprPolicy.clauses[0].actor, 'VerifiedProvider');
 });
 
 test('multi-hop evaluation: TRIGGERED_BY, UNLESS lifting, unconditional DENY, and conflict check', () => {

@@ -34,7 +34,9 @@ const MODAL_VERB_RE =
   /\b(?:shall(?:\s+not)?|must(?:\s+not)?|will\s+not|won't|should(?:\s+not)?|may(?:\s+not)?|cannot|can't|grants?|prohibit(?:ed)?|forbid(?:den)?|ban(?:ned)?|allow(?:ed)?|deny|denied|unauthorized|disallowed|require[sd]?|enforce[sd]?|protect(?:ed)?|encrypt(?:ed)?|restrict(?:ed)?|audit(?:ed)?|monitor(?:ed)?|authorized|established|integrated|performed)\b/i;
 
 const DOMAIN_EVIDENCE_HINT_RE =
-  /\$\d|cross-border|\b(?:mri|phi|pii|invoice|ciso|hipaa|gdpr|soc2|dpa|contractor|vendor|provider|claim|policy|confidential|patient|sign-?off|tokenized)\b/i;
+  /\$\d|cross-border|\b(?:mri|phi_redacted|ciso_signoff|dpa_executed|hsm_tokenized|invoice_verified|manager_approval|invoice|patient|hipaa|uk gdpr|gdpr|soc ?2)\b/i;
+
+const ERRATIC_OCR_CASE_RE = /\b[A-Za-z]*(?:[a-z][A-Z][a-z]{1,2}[A-Z]|[A-Z]{2,}[a-z]{1,2}[A-Z])[A-Za-z]*\b/;
 
 export function isGarbledOcrText(flat = '') {
   const s = String(flat || '').trim();
@@ -45,9 +47,14 @@ export function isGarbledOcrText(flat = '') {
     return true;
   }
   const realWords = tokens.filter((tok) =>
-    /^[A-Za-z][a-zA-Z'-]{1,}$/.test(tok.replace(/[.,;:!?()[\]]+$/g, '')),
+    /^[A-Za-z][a-zA-Z'-]{1,}$/.test(tok.replace(/[.,;:!?()[\]'"]+$/g, '')),
   );
   if (realWords.length < 3) return true;
+  // Reject heavy mixed-case OCR corruption like sEcURrry when no modal rule is present
+  const erraticCount = realWords.filter((tok) => ERRATIC_OCR_CASE_RE.test(tok)).length;
+  if (erraticCount > 0 && !MODAL_VERB_RE.test(s)) return true;
+  if (erraticCount / realWords.length >= 0.3) return true;
+
   const nonWsChars = s.replace(/\s/g, '');
   const alnumCount = (nonWsChars.match(/[A-Za-z0-9]/g) || []).length;
   if (nonWsChars.length > 0 && alnumCount / nonWsChars.length < 0.65) return true;
@@ -95,15 +102,20 @@ const WITHOUT_CONSENT_RE =
   /\b(?:without|absent|unless)\s+(?:first\s+)?(?:obtaining\s+)?(?:the\s+)?(?:prior\s+)?(?:express\s+)?(?:written\s+)?(?:consent|permission|authorization)\b/i;
 
 const ACTOR_KEYWORDS = {
-  VerifiedProvider: [/\bverifiedproviders?\b/i, /\bverified providers?\b/i, /\boutpatient\b/i, /\bmedical providers?\b/i],
+  Staff: [/\bstaff\b/i, /\bteam members?\b/i],
+  Employer: [/\bemployers?\b/i],
+  DataController: [/\bdata controllers?\b/i, /\bcontrollers?\b/i],
+  DataProcessor: [/\bdata processors?\b/i, /\bprocessors?\b/i],
+  VerifiedProvider: [/\bverifiedproviders?\b/i, /\bverified providers?\b/i, /\boutpatient\b/i, /\bmedical providers?\b/i, /\bhealthcare providers?\b/i],
   ReleaseEngineer: [/\breleaseengineers?\b/i, /\brelease engineers?\b/i],
   Contractor: [/\bcontractors?\b/i, /\bfreelancers?\b/i, /\bexternal (?:party|staff|developer|personnel)\b/i],
   Vendor: [/\bvendors?\b/i, /\bsuppliers?\b/i, /\bthird[- ]part(?:y|ies)\b/i, /\bservice providers?\b/i],
-  FullTimeEmployee: [/\bemployees?\b/i, /\bstaff\b/i, /\bpersonnel\b/i, /\bworkforce\b/i, /\bfulltimeemployee\b/i],
+  FullTimeEmployee: [/\bemployees?\b/i, /\bpersonnel\b/i, /\bworkforce\b/i, /\bfulltimeemployee\b/i],
   Subprocessor: [/\bsubprocessors?\b/i, /\bsub-processors?\b/i, /\bdownstream\b/i],
   EngineeringLead: [/\bengineeringlead\b/i, /\bengineering leads?\b/i],
   SecurityAuditor: [/\bsecurityauditor\b/i, /\bauditors?\b/i],
   Customer: [/\bcustomers?\b/i, /\bclients?\b/i, /\bindividuals?\b/i],
+  User: [/\busers?\b/i],
   Organization: [/\borganizations?\b/i, /\borganizational\b/i, /\benterprise\b/i],
 };
 
@@ -111,7 +123,10 @@ const ACTION_KEYWORDS = {
   SETTLE_CLAIM: [/\bsettle_claim\b/i, /\bfast-track settlement\b/i, /\boutpatient medical claims\b/i, /\bsettle(?:ment)? claims?\b/i],
   EXPORT_LEDGER: [/\bexport_ledger\b/i, /\bsettlement ledgers?\b/i, /\bcardholder records?\b/i, /\bexport .*ledger\b/i],
   EXPORT_PII: [/\bexport_pii\b/i, /\bexportcustomerpii\b/i, /\bexport(?:ing)? (?:eu )?(?:customer )?(?:pii|personal data)\b/i, /\bprivacy risks?\b/i],
-  AccessProdDB: [/\baccessproddb\b/i, /\bdatabases?\b/i, /\bcredentials?\b/i, /\bprod(?:uction)? db\b/i, /\bauthentication\b/i],
+  ProcessPersonalData: [/\bpersonal data\b/i, /\bdata protection\b/i, /\buk gdpr\b/i, /\bgdpr\b/i],
+  HandleCredentials: [/\bpasswords?\b/i, /\bpassphrases?\b/i, /\bcredentials?\b/i, /\bauthentication\b/i],
+  ProtectSystems: [/\binformation security\b/i, /\bit systems?\b/i, /\bworkstations?\b/i, /\blaptops?\b/i],
+  AccessProdDB: [/\baccessproddb\b/i, /\bdatabases?\b/i, /\bprod(?:uction)? db\b/i],
   ShareTelemetryLogs: [/\bsharetelemetrylogs\b/i, /\btelemetry\b/i, /\bshare\s+logs?\b/i],
   SubcontractProcessing: [/\bsubcontractprocessing\b/i, /\bsubcontract(?:ing)?\b/i, /\bsupply chains?\b/i],
   UseExternalLLM: [/\buseexternalllm\b/i, /\bexternal llm\b/i, /\bgenerative ai\b/i, /\bllm\b/i],
@@ -207,9 +222,10 @@ function isSectionHeading(line = '') {
     return true;
   }
   if (MODAL_VERB_RE.test(s)) return false;
-  if (/[.;]$/.test(s) && !ALL_CAPS_HEADING_RE.test(s)) return false;
+  if (/[.;]$/.test(s)) return false;
+  if (KNOWN_CONTROLS.some((ctrl) => s.toUpperCase().includes(ctrl))) return false;
   const alpha = s.match(/[A-Za-z]/g) || [];
-  if (alpha.length >= 3 && ALL_CAPS_HEADING_RE.test(s)) {
+  if (alpha.length >= 3 && ALL_CAPS_HEADING_RE.test(s) && !Object.values(CONDITION_KEYWORDS).some((pats) => pats.some((p) => p.test(s)))) {
     const uppers = alpha.filter((ch) => ch >= 'A' && ch <= 'Z').length;
     if (uppers / alpha.length >= 0.85) return true;
   }
@@ -416,10 +432,10 @@ export function parsePolicyMarkdown(rawText = '', filename = 'Uploaded_Policy.md
         startLine: lineNo,
         lineRange: `L${lineNo}-L${lineNo}`,
         verbatimQuote: '',
-        actor: 'VerifiedProvider',
-        actors: ['VerifiedProvider'],
-        action: 'SETTLE_CLAIM',
-        actions: ['SETTLE_CLAIM'],
+        actor: 'Organization',
+        actors: ['Organization'],
+        action: 'ComplyWithPolicy',
+        actions: ['ComplyWithPolicy'],
         effect: 'REQUIRE',
         priority: 50,
         requiredControls: [],
@@ -488,8 +504,8 @@ export function parsePolicyJson(rawText = '', filename = 'policy.json', ownerNam
   rawClauses.forEach((item, idx) => {
     if (!item || typeof item !== 'object' || !item.id) return;
     const id = String(item.id);
-    const actors = Array.isArray(item.actors) && item.actors.length ? item.actors.map(String) : ['VerifiedProvider'];
-    const actions = Array.isArray(item.actions) && item.actions.length ? item.actions.map(String) : ['SETTLE_CLAIM'];
+    const actors = Array.isArray(item.actors) && item.actors.length ? item.actors.map(String) : ['Organization'];
+    const actions = Array.isArray(item.actions) && item.actions.length ? item.actions.map(String) : ['ComplyWithPolicy'];
     const effRaw = String(item.effect || 'REQUIRE').toUpperCase();
     const effect = effRaw === 'ALLOW' || effRaw === 'DENY' ? effRaw : 'REQUIRE';
     const ls = Number(item.line_start || item.startLine || idx + 1);
@@ -543,8 +559,8 @@ export function parsePolicyJson(rawText = '', filename = 'policy.json', ownerNam
 export function parseFreeformDocument({
   filename = 'Uploaded_Policy.md',
   text = '',
-  defaultActor = 'VerifiedProvider',
-  defaultAction = 'SETTLE_CLAIM',
+  defaultActor = null,
+  defaultAction = null,
   ownerName = 'Compliance Owner',
   ownerTeam = 'Risk & Governance',
   pageNum = null,
@@ -711,12 +727,19 @@ export function parseFreeformDocument({
         actors.push(inferredActor);
       }
     }
+    const fallbackActor =
+      defaultActor ||
+      (/\b(?:medical|outpatient|claim)\b/i.test(bodyLow) ? 'VerifiedProvider' : 'Organization');
+    const fallbackAction =
+      defaultAction ||
+      (/\b(?:medical|outpatient|claim)\b/i.test(bodyLow) ? 'SETTLE_CLAIM' : 'ComplyWithPolicy');
+
     if (actors.length === 0 && inferredActor) actors.push(inferredActor);
     if (actions.length === 0 && inferredAction) actions.push(inferredAction);
     else if (actors.length > 0 && actions.length === 0) {
-      actions.push(/(?:govern|security|policy|confidential|return)/i.test(bodyLow) ? 'ComplyWithRule' : defaultAction);
+      actions.push(/(?:govern|security|policy|confidential|return|gdpr)/i.test(bodyLow) ? 'ComplyWithPolicy' : fallbackAction);
     } else if (actions.length > 0 && actors.length === 0) {
-      actors.push(defaultActor || 'Organization');
+      actors.push(fallbackActor);
     }
 
     const requires = KNOWN_CONTROLS.filter((ctrl) => bodyText.toUpperCase().includes(ctrl));
@@ -799,10 +822,10 @@ export function parseFreeformDocument({
       section: secName,
       lineRange: `L${lineStart}-L${lineEnd}`,
       verbatimQuote: bodyText.replace(/\s+/g, ' ').trim(),
-      actor: actors[0] || defaultActor,
-      actors: actors.length ? actors : [defaultActor],
-      action: actions[0] || defaultAction,
-      actions: actions.length ? actions : [defaultAction],
+      actor: actors[0] || fallbackActor,
+      actors: actors.length ? actors : [fallbackActor],
+      action: actions[0] || fallbackAction,
+      actions: actions.length ? actions : [fallbackAction],
       effect,
       priority: ovTargets.length ? 115 : effect === 'DENY' ? 60 : 40,
       requiredControls: requires,
@@ -830,8 +853,8 @@ export function parseFreeformDocument({
 export function extractClausesDeterministic({
   filename = 'Uploaded_Policy.md',
   text = '',
-  defaultActor = 'VerifiedProvider',
-  defaultAction = 'SETTLE_CLAIM',
+  defaultActor = null,
+  defaultAction = null,
   ownerName = 'Compliance Owner',
   ownerTeam = 'Risk & Governance',
 }) {
@@ -901,10 +924,10 @@ export function clausesFromLlmExtraction(filename, extracted) {
         section: String(item.section || 'Vision OCR'),
         lineRange,
         verbatimQuote: quote,
-        actor: actors[0] || 'VerifiedProvider',
-        actors: actors.length ? actors : ['VerifiedProvider'],
-        action: actions[0] || 'SETTLE_CLAIM',
-        actions: actions.length ? actions : ['SETTLE_CLAIM'],
+        actor: actors[0] || 'Organization',
+        actors: actors.length ? actors : ['Organization'],
+        action: actions[0] || 'ComplyWithPolicy',
+        actions: actions.length ? actions : ['ComplyWithPolicy'],
         effect,
         priority: ovList.length ? 115 : effect === 'DENY' ? 60 : 40,
         requiredControls: reqs,
@@ -936,8 +959,8 @@ export function clausesFromLlmExtraction(filename, extracted) {
       : Array.isArray(extracted.missingControls)
         ? extracted.missingControls
         : [];
-    const actors = Array.isArray(extracted.actors) && extracted.actors[0] ? extracted.actors.map(String) : ['VerifiedProvider'];
-    const actions = Array.isArray(extracted.actions) && extracted.actions[0] ? extracted.actions.map(String) : ['SETTLE_CLAIM'];
+    const actors = Array.isArray(extracted.actors) && extracted.actors[0] ? extracted.actors.map(String) : ['Organization'];
+    const actions = Array.isArray(extracted.actions) && extracted.actions[0] ? extracted.actions.map(String) : ['ComplyWithPolicy'];
     clauses.push({
       id,
       title: String(extracted.summary).slice(0, 64),
@@ -983,8 +1006,8 @@ export function normalizeUploadedClaim({ filename = 'upload.png', text = '', gem
         issueKey: geminiJson.claimId || `CLM-${sha256.slice(0, 4).toUpperCase()}`,
         summary: geminiJson.summary || text.trim().slice(0, 72) || filename,
         domain: geminiJson.phiPresent ? 'Healthcare Compliance' : 'Insurance Claims',
-        actor: Array.isArray(geminiJson.actors) && geminiJson.actors[0] ? geminiJson.actors[0] : 'VerifiedProvider',
-        action: Array.isArray(geminiJson.actions) && geminiJson.actions[0] ? geminiJson.actions[0] : 'SETTLE_CLAIM',
+        actor: Array.isArray(geminiJson.actors) && geminiJson.actors[0] ? geminiJson.actors[0] : 'Organization',
+        action: Array.isArray(geminiJson.actions) && geminiJson.actions[0] ? geminiJson.actions[0] : 'ComplyWithPolicy',
         amount: geminiJson.amount || null,
         crossBorder: Boolean(geminiJson.crossBorder),
         phiPresent: Boolean(geminiJson.phiPresent),
@@ -1002,15 +1025,41 @@ export function normalizeUploadedClaim({ filename = 'upload.png', text = '', gem
   if (/dpa[_\s]?executed|dpa signed/i.test(lower)) evidenceFlags.push('DPA_EXECUTED');
   const amountMatch = String(text || '').match(/\$[\d,]+(?:\.\d{2})?/);
 
+  const hasMedicalClaim = /\b(?:mri|medical|outpatient|patient|claim|provider)\b/i.test(lower);
+  const detectedActor = /ledger|pci/i.test(lower)
+    ? 'ReleaseEngineer'
+    : /contractor/i.test(lower)
+      ? 'Contractor'
+      : /\bstaff\b/i.test(lower)
+        ? 'Staff'
+        : /\bemployer\b/i.test(lower)
+          ? 'Employer'
+          : hasMedicalClaim
+            ? 'VerifiedProvider'
+            : 'Organization';
+  const detectedAction = /ledger|pci/i.test(lower)
+    ? 'EXPORT_LEDGER'
+    : /export.*pii/i.test(lower)
+      ? 'EXPORT_PII'
+      : /personal data|gdpr/i.test(lower)
+        ? 'ProcessPersonalData'
+        : hasMedicalClaim
+          ? 'SETTLE_CLAIM'
+          : 'ComplyWithPolicy';
+
   return {
     mode: 'deterministic-zero-key',
     sha256,
     claim: {
       issueKey: `CLM-${sha256.slice(0, 4).toUpperCase()}`,
       summary: text.trim() ? text.trim().slice(0, 72) : filename,
-      domain: /ledger|pci|fintech/i.test(lower) ? 'FinTech Release' : 'Insurance Claims',
-      actor: /ledger|pci/i.test(lower) ? 'ReleaseEngineer' : /contractor/i.test(lower) ? 'Contractor' : 'VerifiedProvider',
-      action: /ledger|pci/i.test(lower) ? 'EXPORT_LEDGER' : /export.*pii/i.test(lower) ? 'EXPORT_PII' : 'SETTLE_CLAIM',
+      domain: /ledger|pci|fintech/i.test(lower)
+        ? 'FinTech Release'
+        : /gdpr|security policy|staff|employer/i.test(lower)
+          ? 'Information Security'
+          : 'Insurance Claims',
+      actor: detectedActor,
+      action: detectedAction,
       amount: amountMatch ? amountMatch[0] : null,
       crossBorder: /cross-border|eu|international/i.test(lower),
       phiPresent: /phi|mri|medical|patient/i.test(lower),
