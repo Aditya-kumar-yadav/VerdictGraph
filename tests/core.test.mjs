@@ -248,9 +248,14 @@ Contractors shall not export EU PII unless ObtainingConsent is satisfied.`;
   assert.equal(brParsed.clauses[0].action, 'DiscloseConfidentialInformation');
   assert.equal(brParsed.clauses[0].unlessControls.includes('ObtainingConsent'), true);
 
-  // Garbage / empty input must return zero clauses (no fabricated fallback)
+  // Garbage / empty / mangled OCR input must return zero clauses (no fabricated fallback)
   const emptyRes = extractClausesDeterministic({ filename: 'noise.txt', text: '12345\n....\n' });
   assert.equal(emptyRes.clauses.length, 0);
+  const ocrGarbage = extractClausesDeterministic({
+    filename: 'images.jpg',
+    text: 'lownrtyedoefdltrrcdrrxeih\ntinecegdgkmsonnlfcroedvoinopoomwrn',
+  });
+  assert.equal(ocrGarbage.clauses.length, 0);
 });
 
 test('multi-hop evaluation: TRIGGERED_BY, UNLESS lifting, unconditional DENY, and conflict check', () => {

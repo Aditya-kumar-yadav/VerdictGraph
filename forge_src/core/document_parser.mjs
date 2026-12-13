@@ -33,6 +33,27 @@ const TOC_DOTS_RE = /\.{4,}\s*\d*\s*$/;
 const MODAL_VERB_RE =
   /\b(?:shall(?:\s+not)?|must(?:\s+not)?|will\s+not|won't|should(?:\s+not)?|may(?:\s+not)?|cannot|can't|grants?|prohibit(?:ed)?|forbid(?:den)?|ban(?:ned)?|allow(?:ed)?|deny|denied|unauthorized|disallowed|require[sd]?|enforce[sd]?|protect(?:ed)?|encrypt(?:ed)?|restrict(?:ed)?|audit(?:ed)?|monitor(?:ed)?|authorized|established|integrated|performed)\b/i;
 
+const DOMAIN_EVIDENCE_HINT_RE =
+  /\$\d|cross-border|\b(?:mri|phi|pii|invoice|ciso|hipaa|gdpr|soc2|dpa|contractor|vendor|provider|claim|policy|confidential|patient|sign-?off|tokenized)\b/i;
+
+export function isGarbledOcrText(flat = '') {
+  const s = String(flat || '').trim();
+  if (!s || !/\s/.test(s)) return true;
+  const tokens = s.split(/\s+/);
+  // Reject 18+ consecutive lowercase letters (garbled OCR token mush)
+  if (tokens.some((tok) => /^[a-z]{18,}$/.test(tok.replace(/[^a-zA-Z]/g, '')))) {
+    return true;
+  }
+  const realWords = tokens.filter((tok) =>
+    /^[A-Za-z][a-zA-Z'-]{1,}$/.test(tok.replace(/[.,;:!?()[\]]+$/g, '')),
+  );
+  if (realWords.length < 3) return true;
+  const nonWsChars = s.replace(/\s/g, '');
+  const alnumCount = (nonWsChars.match(/[A-Za-z0-9]/g) || []).length;
+  if (nonWsChars.length > 0 && alnumCount / nonWsChars.length < 0.65) return true;
+  return false;
+}
+
 const EXPLICIT_DENY_RE =
   /\b(?:deny|denied|prohibit(?:ed)?|forbid(?:den)?|ban(?:ned)?|unauthorized|not\s+authorized|disallowed|barred\s+from|shall\s+not|will\s+not|must\s+not|may\s+not|should\s+not|cannot|can't|won't|shan't|not\s+permitted|not\s+allowed|agrees?\s+not\s+to|no\s+right\s+to|restricted\s+from|no\s+(?:user|contractor|party|employee|person)\s+(?:may|shall|can)|under\s+no\s+circumstances|never)\b/i;
 
@@ -578,7 +599,7 @@ export function parseFreeformDocument({
     let filtered = [];
     for (const [sec, blk, ls, le] of segmented) {
       const flat = blk.replace(/\s+/g, ' ').trim();
-      if (NOISE_LINE_RE.test(flat) || TOC_DOTS_RE.test(flat)) continue;
+      if (NOISE_LINE_RE.test(flat) || TOC_DOTS_RE.test(flat) || isGarbledOcrText(flat)) continue;
       STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
       const hasDirective = STRUCTURED_DIRECTIVE_RE.test(flat) || EXPLICIT_DENY_RE.test(flat) || EXPLICIT_ALLOW_RE.test(flat);
       STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
@@ -589,10 +610,11 @@ export function parseFreeformDocument({
     if (filtered.length === 0 && segmented.length > 0) {
       for (const [sec, blk, ls, le] of segmented.slice(0, 5)) {
         const flat = blk.replace(/\s+/g, ' ').trim();
+        if (NOISE_LINE_RE.test(flat) || TOC_DOTS_RE.test(flat) || isGarbledOcrText(flat)) continue;
         STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
         const hasDir = STRUCTURED_DIRECTIVE_RE.test(flat);
         STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
-        if (!NOISE_LINE_RE.test(flat) && (MODAL_VERB_RE.test(flat) || hasDir || flat.length >= 20)) {
+        if (MODAL_VERB_RE.test(flat) || hasDir || DOMAIN_EVIDENCE_HINT_RE.test(flat)) {
           filtered.push([sec, flat, ls, le]);
         }
       }
