@@ -4460,32 +4460,45 @@ body, html {
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06) !important;
 }
 
+.nc-stack-v, .nc-val { color: #0f172a !important; }
+.nc-stack-k, .nc-key, .nc-foot-k, .nc-sec-lbl { color: #64748b !important; }
+.nc-val.v-green { color: #059669 !important; font-weight: 600 !important; }
+.nc-val.v-red { color: #dc2626 !important; font-weight: 600 !important; }
+.nc-val.v-amber { color: #d97706 !important; font-weight: 600 !important; }
+.nc-val.v-muted { color: #475569 !important; }
+.nc-sec-mid, .nc-foot-row { border-top-color: #e2e8f0 !important; }
+
 .sw-pill {
-  background: #fef2f2 !important;
-  color: #b91c1c !important;
-  border: 1px solid #fecaca !important;
+  background: #fee2e2 !important;
+  border: 1px solid #fca5a5 !important;
+}
+.sw-pill::after {
+  background: #dc2626 !important;
 }
 .sw-pill.on {
-  background: #ecfdf5 !important;
-  color: #047857 !important;
-  border: 1px solid #a7f3d0 !important;
+  background: #10b981 !important;
+  border-color: #059669 !important;
+}
+.sw-pill.on::after {
+  background: #ffffff !important;
+  transform: translateX(16px) !important;
 }
 .port {
   background: #ffffff !important;
   border: 2px solid #94a3b8 !important;
 }
 
-/* Wires & Wire Pills on Light Canvas */
-.wire-path { stroke: #94a3b8 !important; }
-.wire-path.is-override { stroke: #f59e0b !important; }
-.wire-path.is-conflict { stroke: #ef4444 !important; }
-.wire-path.is-allow { stroke: #10b981 !important; }
-.wire-path.is-deny { stroke: #ef4444 !important; }
+/* Genuine Dynamic Wire Colors (allow inline SVG stroke={w.color} to render) */
+.wire-path.is-conflict { stroke-dasharray: 2 5 !important; }
 .wire-pill rect {
   fill: #ffffff !important;
-  stroke: #e2e8f0 !important;
+  stroke: #cbd5e1 !important;
 }
-.wire-pill text { fill: #334155 !important; }
+.wire-pill text { fill: #0f172a !important; }
+.wire-pill:hover rect, .wire-pill.is-lit rect {
+  fill: #f8fafc !important;
+  stroke: #0f172a !important;
+}
 .wire-tip {
   background: #ffffff !important;
   color: #0f172a !important;

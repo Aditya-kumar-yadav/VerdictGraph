@@ -238,16 +238,16 @@ const TRAPS = {
 };
 
 const WIRE_COLORS = {
-  TRIGGER: "#cbd5e1",
-  OVERRIDES: "#f59e0b",
-  CONFLICTS_WITH: "#f87171",
+  TRIGGER: "#94a3b8",
+  OVERRIDES: "#d97706",
+  CONFLICTS_WITH: "#ef4444",
   REQUIRES: "#94a3b8",
-  TRIGGERED_BY: "#f59e0b",
-  UNLESS: "#cbd5e1",
-  EXEMPTS: "#f59e0b",
-  CAUSE: "#f59e0b",
-  VERDICT_ALLOW: "#4ade80",
-  VERDICT_DENY: "#f87171",
+  TRIGGERED_BY: "#d97706",
+  UNLESS: "#94a3b8",
+  EXEMPTS: "#d97706",
+  CAUSE: "#d97706",
+  VERDICT_ALLOW: "#10b981",
+  VERDICT_DENY: "#ef4444",
   VERDICT_CONFLICT: "#f59e0b",
 };
 
@@ -619,7 +619,7 @@ function buildScenarioFlowGraph(res, cmp) {
       { key: "Rules", value: `${rawClauses.length} matched`, valClass: "v-muted" },
     ],
     footerKey: "Mode",
-    footerVal: "Relate Cypher",
+    footerVal: "VerdictGraph",
   });
 
   // Compute override depth so superseded clauses sit left and overriding clauses sit right
