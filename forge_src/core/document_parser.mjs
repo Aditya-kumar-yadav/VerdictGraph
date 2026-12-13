@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 
-const KNOWN_CONTROLS = [
+export const KNOWN_CONTROLS = [
   'PHI_REDACTED',
   'CISO_SIGNOFF',
   'HSM_TOKENIZED',
@@ -8,6 +9,109 @@ const KNOWN_CONTROLS = [
   'INVOICE_VERIFIED',
   'MANAGER_APPROVAL',
 ];
+
+const DOC_HEADER_RE = /^#\s+(.+?)\s*$/;
+const META_LINE_RE = /^-\s+\*\*(.+?):\*\*\s+(.+?)\s*$/;
+const SECTION_RE = /^##\s+(?!Clause\b)(.+?)\s*$/i;
+const CLAUSE_HEADING_RE =
+  /^#{2,3}\s+(?:\[([A-Za-z0-9_.-]+)\]\s+(.+?)|Clause\s+([A-Za-z0-9_.-]+)\s*[:\-—]\s*(.+?)|([A-Z]{2,10}-[A-Za-z0-9_.-]+)\s*[:\-—]\s*(.+?))\s*$/i;
+const INLINE_BRACKET_ID_RE = /\[([A-Z]{2,10}-[A-Z0-9.-]{1,16})\]/;
+const OVERRIDE_ITEM_RE = /^([A-Za-z0-9_.-]+)(?:\s*\((.+)\))?$/;
+const INLINE_OVERRIDE_RE = /\b(?:overrides?|supersedes?)\b[:\s]+([^\n;]+)/gi;
+const CLAUSE_ID_TOKEN_RE = /^(?:[A-Z]{2,10}-[A-Za-z0-9.-]+|\d+(?:\.\d+)+)$/i;
+const INLINE_APPLIES_RE = /\bapplies\s+to\s+([A-Za-z0-9_,\s-]+?)(?:\.|;|\n|$)/gi;
+const INLINE_REQUIRES_RE = /\brequires?\s+([A-Za-z0-9_,\s-]+?)(?:\.|;|\n|$)/gi;
+const INLINE_WHEN_RE = /\bwhen\s+([A-Za-z0-9_,\s-]+?)(?:\.|;|\n|$)/gi;
+const INLINE_UNLESS_RE = /\bunless\s+([A-Za-z0-9_,\s-]+?)(?:\.|;|\n|$)/gi;
+
+const CODE_BULLET_RE =
+  /^\s*(?:[o•\-*]\s+)?([A-Z]{2,6}\.[A-Z]{2,6}-\d{2}|[A-Z]{2,10}-\d+(?:\.\d+)?)\s*[:\-—]\s*(.+)$/;
+const NOISE_LINE_RE =
+  /^(?:(?:fig(?:ure)?\.?\s*\d+|table\s+\d+|appendix\s+[a-z0-9]+|this publication is available|national institute of standards|acknowledgments?|references?|table of contents)\b|https?:\/\/|(?:[ivxlcdm]+|\d{1,3})$)/i;
+const TOC_DOTS_RE = /\.{4,}\s*\d*\s*$/;
+
+const MODAL_VERB_RE =
+  /\b(?:shall(?:\s+not)?|must(?:\s+not)?|will\s+not|won't|should(?:\s+not)?|may(?:\s+not)?|cannot|can't|grants?|prohibit(?:ed)?|forbid(?:den)?|ban(?:ned)?|allow(?:ed)?|deny|denied|unauthorized|disallowed|require[sd]?|enforce[sd]?|protect(?:ed)?|encrypt(?:ed)?|restrict(?:ed)?|audit(?:ed)?|monitor(?:ed)?|authorized|established|integrated|performed)\b/i;
+
+const EXPLICIT_DENY_RE =
+  /\b(?:deny|denied|prohibit(?:ed)?|forbid(?:den)?|ban(?:ned)?|unauthorized|not\s+authorized|disallowed|barred\s+from|shall\s+not|will\s+not|must\s+not|may\s+not|should\s+not|cannot|can't|won't|shan't|not\s+permitted|not\s+allowed|agrees?\s+not\s+to|no\s+right\s+to|restricted\s+from|no\s+(?:user|contractor|party|employee|person)\s+(?:may|shall|can)|under\s+no\s+circumstances|never)\b/i;
+
+const EXPLICIT_ALLOW_RE =
+  /\b(?:allow(?:ed)?|permit(?:ted)?|eligible|entitled|hereby\s+grants?|grants?|authorized\s+to|may\s+(?:access|export|use|share|transfer|engage|run|send|process|store|maintain|retain|connect|install|copy|deploy|execute|modify|qualify|settle))\b/i;
+
+const STRUCTURED_DIRECTIVE_RE = /\b(?:ALLOW|DENY|REQUIRE)\s+([A-Z][A-Za-z0-9_]+)\s+([A-Z][A-Za-z0-9_]+)\b/g;
+
+const ALL_CAPS_HEADING_RE = /^[A-Z0-9][A-Z0-9\s,&/\-.:()§]{2,72}$/;
+const NUMBERED_HEADING_RE =
+  /^(?:Section|Article|Part|§)?\s*\d+(?:\.\d+)*[.:)]?\s+[A-Z][A-Za-z0-9\s,&/\-()]{2,60}$/;
+const INLINE_SECTION_PREFIX_RE =
+  /^\s*((?:Section|Article|Part|§)?\s*\d+(?:\.\d+)*\.?\s+[A-Z][A-Za-z0-9,&/\-\s]{1,42}?)(?::\s+|\.\s+|\s+[-—]\s+)(.+)$/;
+const INLINE_ALLCAPS_SEC_RE =
+  /^\s*([A-Z][A-Z0-9\s,&/\-]{3,40}?)(?::\s+|\.\s+|\s+[-—]\s+)(.+)$/;
+const NOSPACE_BANNER_RE = /^[A-Z0-9_-]{14,}$/;
+
+const KNOWN_MERGED_HEADERS = {
+  CONFIDENTIALINFORMATION: 'CONFIDENTIAL INFORMATION',
+  RETURNOFMATERIAL: 'RETURN OF MATERIAL',
+  GRANTEDRIGHTS: 'GRANTED RIGHTS',
+  GRANTOFLICENSE: 'GRANT OF LICENSE',
+  DATAPRIVACY: 'DATA PRIVACY',
+  ACCESSCONTROL: 'ACCESS CONTROL',
+};
+
+const STOP_ENTITY_WORDS = new Set([
+  'the', 'a', 'an', 'any', 'all', 'such', 'each', 'every', 'this', 'that', 'other',
+  'to', 'of', 'for', 'with', 'without', 'or', 'and', 'in', 'on', 'by', 'from', 'into',
+]);
+
+const MODAL_ACTOR_ACTION_RE =
+  /(?:^|[.;:\n]\s*)(?:(?:upon|during|before|after)\s+[^,]{3,40},\s*)?((?:the\s+)?[A-Za-z][A-Za-z0-9_-]{1,30}(?:\s+(?!shall\b|will\b|must\b|may\b|should\b|agrees?\b|is\b|are\b)[A-Za-z0-9_-]{2,24}){0,2})\s+(?:shall\s+not|will\s+not|must\s+not|may\s+not|should\s+not|cannot|can't|won't|agrees?\s+not\s+to|is\s+prohibited\s+from|are\s+prohibited\s+from|shall|must|may|should|agrees?\s+to|hereby\s+grants?|grants?)\s+(?!not\b)([a-zA-Z][a-zA-Z0-9_-]{2,20}(?:\s+[a-zA-Z0-9_-]{2,24}){0,4})/i;
+
+const GENERIC_FILE_PREFIX_RE =
+  /^(?:IMAGES?|IMG|SCAN|PHOTO|PIC|DOC|DOCUMENT|FILE|UPLOAD|PAGE|SCREENSHOT|UNTITLED)(?:[-_\s]*\d+)?$/i;
+
+const WITHOUT_CONSENT_RE =
+  /\b(?:without|absent|unless)\s+(?:first\s+)?(?:obtaining\s+)?(?:the\s+)?(?:prior\s+)?(?:express\s+)?(?:written\s+)?(?:consent|permission|authorization)\b/i;
+
+const ACTOR_KEYWORDS = {
+  VerifiedProvider: [/\bverifiedproviders?\b/i, /\bverified providers?\b/i, /\boutpatient\b/i, /\bmedical providers?\b/i],
+  ReleaseEngineer: [/\breleaseengineers?\b/i, /\brelease engineers?\b/i],
+  Contractor: [/\bcontractors?\b/i, /\bfreelancers?\b/i, /\bexternal (?:party|staff|developer|personnel)\b/i],
+  Vendor: [/\bvendors?\b/i, /\bsuppliers?\b/i, /\bthird[- ]part(?:y|ies)\b/i, /\bservice providers?\b/i],
+  FullTimeEmployee: [/\bemployees?\b/i, /\bstaff\b/i, /\bpersonnel\b/i, /\bworkforce\b/i, /\bfulltimeemployee\b/i],
+  Subprocessor: [/\bsubprocessors?\b/i, /\bsub-processors?\b/i, /\bdownstream\b/i],
+  EngineeringLead: [/\bengineeringlead\b/i, /\bengineering leads?\b/i],
+  SecurityAuditor: [/\bsecurityauditor\b/i, /\bauditors?\b/i],
+  Customer: [/\bcustomers?\b/i, /\bclients?\b/i, /\bindividuals?\b/i],
+  Organization: [/\borganizations?\b/i, /\borganizational\b/i, /\benterprise\b/i],
+};
+
+const ACTION_KEYWORDS = {
+  SETTLE_CLAIM: [/\bsettle_claim\b/i, /\bfast-track settlement\b/i, /\boutpatient medical claims\b/i, /\bsettle(?:ment)? claims?\b/i],
+  EXPORT_LEDGER: [/\bexport_ledger\b/i, /\bsettlement ledgers?\b/i, /\bcardholder records?\b/i, /\bexport .*ledger\b/i],
+  EXPORT_PII: [/\bexport_pii\b/i, /\bexportcustomerpii\b/i, /\bexport(?:ing)? (?:eu )?(?:customer )?(?:pii|personal data)\b/i, /\bprivacy risks?\b/i],
+  AccessProdDB: [/\baccessproddb\b/i, /\bdatabases?\b/i, /\bcredentials?\b/i, /\bprod(?:uction)? db\b/i, /\bauthentication\b/i],
+  ShareTelemetryLogs: [/\bsharetelemetrylogs\b/i, /\btelemetry\b/i, /\bshare\s+logs?\b/i],
+  SubcontractProcessing: [/\bsubcontractprocessing\b/i, /\bsubcontract(?:ing)?\b/i, /\bsupply chains?\b/i],
+  UseExternalLLM: [/\buseexternalllm\b/i, /\bexternal llm\b/i, /\bgenerative ai\b/i, /\bllm\b/i],
+  DeployUnencrypted: [/\bdeployunencrypted\b/i, /\bunencrypted\b/i, /\bencrypt(?:ion|ed)?\b/i],
+  BypassMFA: [/\bbypassmfa\b/i, /\bbypass mfa\b/i, /\bmfa\b/i, /\bmulti-factor\b/i],
+  RespondToIncidents: [/\bincident planning\b/i, /\bincident response\b/i, /\brecovery activities\b/i],
+  ManageCyberRisk: [/\bcybersecurity risks?\b/i, /\brisk management\b/i, /\bassessment\b/i],
+};
+
+const CONDITION_KEYWORDS = {
+  PHI_REDACTED: [/\bphi_redacted\b/i, /\banonymiz\w*\b/i, /\bredact\w*\b/i, /\bmasked\b/i, /\bphi\b/i],
+  CISO_SIGNOFF: [/\bciso_signoff\b/i, /\bwrittencisoapproval\b/i, /\bciso\b/i, /\bwritten approval\b/i, /\bwritten consent\b/i, /\bsecurity sign-?off\b/i],
+  HSM_TOKENIZED: [/\bhsm_tokenized\b/i, /\btokeniz\w*\b/i, /\bhsm\b/i],
+  DPA_EXECUTED: [/\bdpa_executed\b/i, /\bdpaexecuted\b/i, /\bdpa\b/i, /\bdata processing agreement\b/i],
+  INVOICE_VERIFIED: [/\binvoice_verified\b/i, /\binvoice verified\b/i],
+  MANAGER_APPROVAL: [/\bmanager_approval\b/i, /\bmanagerapproval\b/i, /\bmanager approval\b/i],
+  SOC2TypeIIValid: [/\bsoc2typeiivalid\b/i, /\bsoc ?2\b/i, /\bdue diligence\b/i],
+  RegionIsEU: [/\bregioniseu\b/i, /\beuropean\b/i, /\bgdpr\b/i, /\beea\b/i],
+  EmergencyIncidentDeclared: [/\bemergencyincidentdeclared\b/i, /\bemergency\b/i, /\boutage\b/i],
+  ZeroTrustVPN: [/\bzerotrustvpn\b/i, /\bvpn\b/i],
+};
 
 export function computeSha256(content) {
   const input =
@@ -17,11 +121,689 @@ export function computeSha256(content) {
   return createHash('sha256').update(input).digest('hex');
 }
 
+function splitCsv(value = '') {
+  return String(value)
+    .split(',')
+    .map((item) => item.trim().replace(/^`|`$/g, ''))
+    .filter(Boolean);
+}
+
+function parseOverrideSpecs(value = '') {
+  const specs = [];
+  const trimmed = String(value).trim();
+  const singleMatch = OVERRIDE_ITEM_RE.exec(trimmed);
+  if (singleMatch && trimmed.includes('(')) {
+    specs.push({ targetId: singleMatch[1], reason: (singleMatch[2] || '').trim() });
+    return specs;
+  }
+  for (const item of splitCsv(trimmed)) {
+    const m = OVERRIDE_ITEM_RE.exec(item);
+    if (m) specs.push({ targetId: m[1], reason: (m[2] || '').trim() });
+  }
+  return specs;
+}
+
+function toPascalIdentifier(phrase = '', maxWords = 3) {
+  const words = String(phrase)
+    .split(/\s+/)
+    .map((w) => w.replace(/[^A-Za-z0-9]/g, ''))
+    .filter((w) => w && !STOP_ENTITY_WORDS.has(w.toLowerCase()))
+    .slice(0, maxWords);
+  if (words.length === 0) return '';
+  return words.map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+}
+
+function normalizeActorIdentifier(actor = '') {
+  const s = String(actor);
+  if (s.length > 4 && s.endsWith('s') && !/(?:ss|us|is|as)$/i.test(s)) {
+    return s.slice(0, -1);
+  }
+  return s;
+}
+
+function inferModalActorAction(text = '') {
+  const normalizedText = String(text).replace(/^\[[A-Za-z0-9_.-]+\]\s*(?:[:\-—]\s*)?/, '');
+  const m = MODAL_ACTOR_ACTION_RE.exec(normalizedText);
+  if (!m) return { actor: null, action: null };
+  const rawActor = m[1].trim();
+  const rawAction = m[2]
+    .trim()
+    .split(/\b(?:unless|except|without|within|before|after|under|subject|provided)\b/i)[0]
+    .trim();
+  const actor = normalizeActorIdentifier(toPascalIdentifier(rawActor, 3));
+  const action = toPascalIdentifier(rawAction, 3);
+  if (actor.length < 3 || action.length < 4) return { actor: null, action: null };
+  return { actor, action };
+}
+
+function isSectionHeading(line = '') {
+  const s = line.trim();
+  if (!s || s.length > 85) return false;
+  if (/^#{1,4}\s+\S+/.test(s)) return true;
+  if (STRUCTURED_DIRECTIVE_RE.test(s) || CODE_BULLET_RE.test(s)) return false;
+  STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
+  if (NUMBERED_HEADING_RE.test(s) && !/[.;]$/.test(s) && !/\b(?:shall|will|must|may|cannot|prohibited|forbidden)\b/i.test(s)) {
+    return true;
+  }
+  if (MODAL_VERB_RE.test(s)) return false;
+  if (/[.;]$/.test(s) && !ALL_CAPS_HEADING_RE.test(s)) return false;
+  const alpha = s.match(/[A-Za-z]/g) || [];
+  if (alpha.length >= 3 && ALL_CAPS_HEADING_RE.test(s)) {
+    const uppers = alpha.filter((ch) => ch >= 'A' && ch <= 'Z').length;
+    if (uppers / alpha.length >= 0.85) return true;
+  }
+  return false;
+}
+
+function cleanSectionLabel(rawSec = '', defaultSection = 'Imported Text') {
+  const sec = rawSec.replace(/^#+/, '').replace(/^[\s:-]+|[\s:-]+$/g, '');
+  if (!sec || NOSPACE_BANNER_RE.test(sec)) return defaultSection;
+  if (sec.split(/\s+/).some((tok) => tok.length >= 20)) return defaultSection;
+  return sec.slice(0, 48).trimEnd();
+}
+
+export function cleanDocumentNoise(rawText = '') {
+  const rawLines = String(rawText).split(/\r?\n/);
+  const freq = new Map();
+  for (const ln of rawLines) {
+    const norm = ln.trim().replace(/\s+/g, ' ');
+    if (norm.length >= 4 && norm.length <= 120) {
+      freq.set(norm, (freq.get(norm) || 0) + 1);
+    }
+  }
+  const cleaned = [];
+  for (const ln of rawLines) {
+    const s = ln.trim();
+    if (!s) {
+      cleaned.push('');
+      continue;
+    }
+    const norm = s.replace(/\s+/g, ' ');
+    if ((freq.get(norm) || 0) >= 3) continue;
+    if (TOC_DOTS_RE.test(s) || NOISE_LINE_RE.test(s)) continue;
+    cleaned.push(s);
+  }
+  return cleaned.join('\n');
+}
+
+export function extractStructuredCodeBlocks(cleanedText = '') {
+  const entries = [];
+  let currentCode = null;
+  let buf = [];
+  const flush = () => {
+    if (currentCode && buf.length > 0) {
+      entries.push([currentCode, buf.join(' ').trim()]);
+    }
+    currentCode = null;
+    buf = [];
+  };
+  for (const ln of String(cleanedText).split(/\r?\n/)) {
+    const s = ln.trim();
+    if (!s) {
+      flush();
+      continue;
+    }
+    const m = CODE_BULLET_RE.exec(s);
+    if (m) {
+      flush();
+      currentCode = m[1].trim();
+      buf = [m[2].trim()];
+    } else if (currentCode) {
+      if (/^(?:[o•\-*]\s+[A-Z]|#{1,3}\s+|\d+\.\s+[A-Z])/.test(s)) {
+        flush();
+      } else {
+        buf.push(s);
+      }
+    }
+  }
+  flush();
+  return entries;
+}
+
+export function segmentSectionsAndParagraphs(cleanedText = '', defaultSection = 'Imported Text') {
+  const rawLines = String(cleanedText).split(/\r?\n/);
+  let activeSection = defaultSection;
+  const segments = [];
+  let buf = [];
+  let bufStart = null;
+  let bufEnd = null;
+
+  const flush = () => {
+    if (buf.length > 0 && bufStart !== null && bufEnd !== null) {
+      segments.push([activeSection, buf.join(' ').trim(), bufStart, bufEnd]);
+    }
+    buf = [];
+    bufStart = null;
+    bufEnd = null;
+  };
+
+  rawLines.forEach((rawLn, idx) => {
+    const lineNo = idx + 1;
+    const s = rawLn.trim();
+    if (!s) {
+      flush();
+      return;
+    }
+    const mergedKey = s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (KNOWN_MERGED_HEADERS[mergedKey]) {
+      flush();
+      activeSection = KNOWN_MERGED_HEADERS[mergedKey];
+      return;
+    }
+    if (NOSPACE_BANNER_RE.test(s)) {
+      flush();
+      return;
+    }
+    if (isSectionHeading(s)) {
+      flush();
+      activeSection = cleanSectionLabel(s, defaultSection);
+      return;
+    }
+    const inlineM = INLINE_SECTION_PREFIX_RE.exec(s) || INLINE_ALLCAPS_SEC_RE.exec(s);
+    if (inlineM && inlineM[2].trim().length >= 15 && !MODAL_VERB_RE.test(inlineM[1])) {
+      flush();
+      activeSection = cleanSectionLabel(inlineM[1], activeSection);
+      bufStart = lineNo;
+      bufEnd = lineNo;
+      buf.push(inlineM[2].trim());
+      return;
+    }
+    if (bufStart === null) bufStart = lineNo;
+    bufEnd = lineNo;
+    buf.push(s);
+  });
+  flush();
+  return segments;
+}
+
+function attachConsentException(text = '', effect = 'REQUIRE', unless = [], requires = []) {
+  if (effect !== 'DENY' || unless.length > 0) return;
+  if (WITHOUT_CONSENT_RE.test(text)) {
+    const hasCiso = requires.includes('CISO_SIGNOFF') || requires.includes('WrittenCISOApproval');
+    if (!hasCiso && !unless.includes('ObtainingConsent')) {
+      unless.push('ObtainingConsent');
+    } else if (/obtaining/i.test(text) && !unless.includes('ObtainingConsent')) {
+      unless.push('ObtainingConsent');
+    }
+  }
+}
+
+function deriveClausePrefix(stem = '', secName = '', bodyText = '') {
+  const cleanStem = stem.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  if (cleanStem && !GENERIC_FILE_PREFIX_RE.test(stem)) {
+    return cleanStem.slice(0, 6);
+  }
+  const combined = `${secName} ${bodyText.slice(0, 120)}`.toLowerCase();
+  if (/(privacy|personal data|pii|gdpr|data protection)/.test(combined)) return 'PRIV';
+  if (/(access control|unauthorized|password|mfa|security|encrypt)/.test(combined)) return 'SEC';
+  if (/(license|sublicense|software|licensor|grant)/.test(combined)) return 'LIC';
+  if (/(confidential|non-disclosure|nda|proprietary)/.test(combined)) return 'NDA';
+  if (/(liability|indemnif|warranty|sla|vendor)/.test(combined)) return 'SLA';
+  if (secName && !secName.startsWith('Page ') && secName !== 'Imported Text' && secName !== 'Framework Control') {
+    const words = secName
+      .split(/\s+/)
+      .map((w) => w.replace(/[^A-Za-z]/g, '').toUpperCase())
+      .filter(Boolean);
+    if (words.length >= 2) return words.slice(0, 4).map((w) => w[0]).join('').slice(0, 4) || 'POL';
+    if (words.length === 1) return words[0].slice(0, 4);
+  }
+  return 'POL';
+}
+
+export function parsePolicyMarkdown(rawText = '', filename = 'Uploaded_Policy.md', ownerName = 'Compliance Owner', ownerTeam = 'Risk & Governance') {
+  const lines = String(rawText).split(/\r?\n/);
+  const stem = path.parse(filename).name || 'POLICY';
+  let currentSection = 'General';
+  const clauses = [];
+  const edges = [];
+
+  let current = null;
+  let proseLines = [];
+
+  const finalize = (endLine) => {
+    if (!current) return;
+    current.verbatimQuote = proseLines.filter(Boolean).join(' ').trim() || current.title;
+    current.lineRange = `L${current.startLine}-L${Math.max(current.startLine, endLine)}`;
+    delete current.startLine;
+    clauses.push(current);
+    current = null;
+    proseLines = [];
+  };
+
+  lines.forEach((rawLine, idx0) => {
+    const lineNo = idx0 + 1;
+    const line = rawLine.trim();
+    if ((idx0 === 0 || !line) && DOC_HEADER_RE.test(line)) {
+      return;
+    }
+    const secM = SECTION_RE.exec(line);
+    if (secM) {
+      finalize(lineNo - 1);
+      currentSection = secM[1].trim();
+      return;
+    }
+    const clM = CLAUSE_HEADING_RE.exec(line);
+    if (clM) {
+      finalize(lineNo - 1);
+      const id = (clM[1] || clM[3] || clM[5] || `MD-${clauses.length + 1}`).trim();
+      const title = (clM[2] || clM[4] || clM[6] || id).trim();
+      current = {
+        id,
+        title,
+        sourceDoc: filename,
+        section: currentSection,
+        startLine: lineNo,
+        lineRange: `L${lineNo}-L${lineNo}`,
+        verbatimQuote: '',
+        actor: 'VerifiedProvider',
+        actors: ['VerifiedProvider'],
+        action: 'SETTLE_CLAIM',
+        actions: ['SETTLE_CLAIM'],
+        effect: 'REQUIRE',
+        priority: 50,
+        requiredControls: [],
+        whenControls: [],
+        unlessControls: [],
+        exempts: [],
+        controls: [],
+        ownerName,
+        ownerTeam,
+      };
+      proseLines = [];
+      return;
+    }
+    const metaM = META_LINE_RE.exec(line);
+    if (metaM && current) {
+      const key = metaM[1].trim().toLowerCase();
+      const val = metaM[2].trim().replace(/^`|`$/g, '');
+      if (key === 'effect') current.effect = val.toUpperCase();
+      else if (key === 'priority') current.priority = Number.parseInt(val, 10) || 50;
+      else if (key === 'actors') {
+        current.actors = splitCsv(val);
+        if (current.actors[0]) current.actor = current.actors[0];
+      } else if (key === 'actions') {
+        current.actions = splitCsv(val);
+        if (current.actions[0]) current.action = current.actions[0];
+      } else if (key === 'requires') current.requiredControls = splitCsv(val);
+      else if (key === 'when') current.whenControls = splitCsv(val);
+      else if (key === 'unless') current.unlessControls = splitCsv(val);
+      else if (key === 'exempts') current.exempts = splitCsv(val);
+      else if (key === 'controls') current.controls = splitCsv(val);
+      else if (key === 'overrides') {
+        parseOverrideSpecs(val).forEach((ov) => {
+          edges.push({
+            id: `edge-md-${edges.length + 1}`,
+            from: current.id,
+            to: ov.targetId,
+            type: 'OVERRIDES',
+            label: ov.reason || `${current.id} overrides ${ov.targetId}`,
+          });
+        });
+      }
+      return;
+    }
+    if (current && line) proseLines.push(line);
+  });
+  finalize(lines.length);
+
+  if (clauses.length === 0) {
+    return parseFreeformDocument({ filename, text: rawText, ownerName, ownerTeam });
+  }
+  return {
+    sha256: computeSha256(rawText),
+    filename,
+    docId: `DOC-${stem.toUpperCase().slice(0, 16)}`,
+    clauses,
+    edges,
+  };
+}
+
+export function parsePolicyJson(rawText = '', filename = 'policy.json', ownerName = 'Compliance Owner', ownerTeam = 'Risk & Governance') {
+  const payload = JSON.parse(rawText);
+  const rawClauses = Array.isArray(payload?.clauses) ? payload.clauses : [];
+  const clauses = [];
+  const edges = [];
+
+  rawClauses.forEach((item, idx) => {
+    if (!item || typeof item !== 'object' || !item.id) return;
+    const id = String(item.id);
+    const actors = Array.isArray(item.actors) && item.actors.length ? item.actors.map(String) : ['VerifiedProvider'];
+    const actions = Array.isArray(item.actions) && item.actions.length ? item.actions.map(String) : ['SETTLE_CLAIM'];
+    const effRaw = String(item.effect || 'REQUIRE').toUpperCase();
+    const effect = effRaw === 'ALLOW' || effRaw === 'DENY' ? effRaw : 'REQUIRE';
+    const ls = Number(item.line_start || item.startLine || idx + 1);
+    const le = Number(item.line_end || item.endLine || ls);
+
+    clauses.push({
+      id,
+      title: String(item.title || id),
+      sourceDoc: filename,
+      section: String(item.section || 'General'),
+      lineRange: String(item.lineRange || `L${ls}-L${le}`),
+      verbatimQuote: String(item.text || item.verbatimQuote || item.title || id),
+      actor: actors[0],
+      actors,
+      action: actions[0],
+      actions,
+      effect,
+      priority: Number(item.priority || (effect === 'DENY' ? 60 : 50)),
+      requiredControls: Array.isArray(item.requires) ? item.requires.map(String) : [],
+      whenControls: Array.isArray(item.when) ? item.when.map(String) : [],
+      unlessControls: Array.isArray(item.unless) ? item.unless.map(String) : [],
+      exempts: Array.isArray(item.exempts) ? item.exempts.map(String) : [],
+      controls: Array.isArray(item.controls) ? item.controls.map(String) : [],
+      ownerName,
+      ownerTeam,
+    });
+
+    (Array.isArray(item.overrides) ? item.overrides : []).forEach((ov) => {
+      const targetId = typeof ov === 'object' ? String(ov.target || ov.target_id || '') : String(ov || '');
+      const reason = typeof ov === 'object' ? String(ov.reason || '') : `${id} overrides ${targetId}`;
+      if (targetId) {
+        edges.push({
+          id: `edge-json-${edges.length + 1}`,
+          from: id,
+          to: targetId,
+          type: 'OVERRIDES',
+          label: reason || `${id} overrides ${targetId}`,
+        });
+      }
+    });
+  });
+
+  return {
+    sha256: computeSha256(rawText),
+    filename,
+    clauses,
+    edges,
+  };
+}
+
+export function parseFreeformDocument({
+  filename = 'Uploaded_Policy.md',
+  text = '',
+  defaultActor = 'VerifiedProvider',
+  defaultAction = 'SETTLE_CLAIM',
+  ownerName = 'Compliance Owner',
+  ownerTeam = 'Risk & Governance',
+  pageNum = null,
+}) {
+  const rawText = String(text || '');
+  const stem = path.parse(filename).name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toUpperCase() || 'DOC';
+  const cleanedText = cleanDocumentNoise(rawText);
+  const hasMdClauses = /^#{2,3}\s+/m.test(rawText);
+  const codeEntries = !hasMdClauses ? extractStructuredCodeBlocks(cleanedText) : [];
+
+  const candidateItems = [];
+  if (hasMdClauses) {
+    const blocks = rawText
+      .split(/(?=^#{2,3}\s+)/m)
+      .map((b) => b.trim())
+      .filter((b) => b.length > 15 && !(b.startsWith('# ') && !b.includes('\n##') && b.split(/\r?\n/).length <= 2));
+    let curLine = 1;
+    blocks.slice(0, 25).forEach((b, idx0) => {
+      const lc = Math.max(1, b.split(/\r?\n/).length);
+      candidateItems.push([null, null, pageNum ? `Page ${pageNum}` : 'Imported Text', b, idx0 + 1, curLine, curLine + lc - 1]);
+      curLine += lc + 1;
+    });
+  } else if (codeEntries.length >= 3) {
+    const rawLines = cleanedText.split(/\r?\n/);
+    const lineMap = new Map();
+    for (const [code] of codeEntries) {
+      for (let i = 0; i < rawLines.length; i++) {
+        const st = rawLines[i].trim();
+        if (st.startsWith(code) || new RegExp(`^[o•\\-*\\s]*${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(st)) {
+          lineMap.set(code, [i + 1, i + 1]);
+          break;
+        }
+      }
+    }
+    const scored = codeEntries.map(([code, body], i) => {
+      const low = body.toLowerCase();
+      const aHits = Object.values(ACTOR_KEYWORDS).filter((pats) => pats.some((p) => p.test(low))).length;
+      const actHits = Object.values(ACTION_KEYWORDS).filter((pats) => pats.some((p) => p.test(low))).length;
+      const cHits = Object.values(CONDITION_KEYWORDS).filter((pats) => pats.some((p) => p.test(low))).length;
+      const score = aHits * 4 + actHits * 4 + cHits * 2 + (MODAL_VERB_RE.test(low) ? 1 : 0);
+      return { score, idx: i + 1, code, body };
+    });
+    scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+    const chosen = scored.slice(0, 18).sort((a, b) => a.idx - b.idx);
+    chosen.forEach(({ idx, code, body }) => {
+      const [ls, le] = lineMap.get(code) || [idx, idx];
+      candidateItems.push([code, code, pageNum ? `Page ${pageNum}` : 'Framework Control', body, idx, ls, le]);
+    });
+  } else {
+    const defaultSec = pageNum ? `Page ${pageNum}` : 'Imported Text';
+    const segmented = segmentSectionsAndParagraphs(cleanedText, defaultSec);
+    let filtered = [];
+    for (const [sec, blk, ls, le] of segmented) {
+      const flat = blk.replace(/\s+/g, ' ').trim();
+      if (NOISE_LINE_RE.test(flat) || TOC_DOTS_RE.test(flat)) continue;
+      STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
+      const hasDirective = STRUCTURED_DIRECTIVE_RE.test(flat) || EXPLICIT_DENY_RE.test(flat) || EXPLICIT_ALLOW_RE.test(flat);
+      STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
+      if (flat.length < 35 && !hasDirective) continue;
+      if (!MODAL_VERB_RE.test(flat) && !hasDirective) continue;
+      filtered.push([sec, flat, ls, le]);
+    }
+    if (filtered.length === 0 && segmented.length > 0) {
+      for (const [sec, blk, ls, le] of segmented.slice(0, 5)) {
+        const flat = blk.replace(/\s+/g, ' ').trim();
+        STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
+        const hasDir = STRUCTURED_DIRECTIVE_RE.test(flat);
+        STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
+        if (!NOISE_LINE_RE.test(flat) && (MODAL_VERB_RE.test(flat) || hasDir || flat.length >= 20)) {
+          filtered.push([sec, flat, ls, le]);
+        }
+      }
+    }
+    // Split dense single-block prose if it contains multiple independent sentences
+    if (filtered.length === 1 && filtered[0][1].length > 220) {
+      const [sec, flat, ls] = filtered[0];
+      const sentences = flat
+        .split(/(?<=[.!?])\s+(?=[A-Z0-9\[])/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 18 && (MODAL_VERB_RE.test(s) || EXPLICIT_DENY_RE.test(s) || EXPLICIT_ALLOW_RE.test(s)))
+        .slice(0, 8);
+      if (sentences.length > 1) {
+        filtered = sentences.map((sent, i) => [sec, sent, ls + i, ls + i]);
+      }
+    }
+    filtered.slice(0, 18).forEach(([sec, blk, ls, le], idx0) => {
+      candidateItems.push([null, null, sec, blk, idx0 + 1, ls, le]);
+    });
+  }
+
+  const clauses = [];
+  const edges = [];
+
+  for (const [presetId, presetTitle, secName, block, idx, lineStart, lineEnd] of candidateItems) {
+    const lines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const firstLine = lines[0] || `Clause ${idx}`;
+    const bodyText = (!presetId && firstLine.startsWith('#') && lines.length > 1 ? lines.slice(1) : lines).join(' ');
+    const bodyLow = bodyText.toLowerCase();
+
+    let cid;
+    let heading;
+    if (presetId) {
+      cid = presetId;
+      heading = `${presetTitle}: ${bodyText.split(/\s+/).slice(0, 7).join(' ')}…`;
+    } else {
+      const headingMatch = CLAUSE_HEADING_RE.exec(firstLine);
+      const inlineBr = INLINE_BRACKET_ID_RE.exec(firstLine);
+      if (headingMatch) {
+        cid = (headingMatch[1] || headingMatch[3] || headingMatch[5] || `${deriveClausePrefix(stem, secName, bodyText)}-${idx}`).trim();
+        heading = (headingMatch[2] || headingMatch[4] || headingMatch[6] || cid).trim();
+      } else if (inlineBr) {
+        cid = inlineBr[1];
+        heading = firstLine.slice(0, 64).replace(/^#+\s*/, '').trim() || cid;
+      } else {
+        cid = `${deriveClausePrefix(stem, secName, bodyText)}-${idx}`;
+        heading =
+          secName && secName !== 'Imported Text' && secName !== 'Framework Control' && !secName.startsWith('Page ')
+            ? secName
+            : firstLine.slice(0, 64).replace(/^#+\s*/, '').trim() || `Clause ${idx}`;
+      }
+    }
+
+    let effect = 'REQUIRE';
+    if (EXPLICIT_DENY_RE.test(bodyLow)) effect = 'DENY';
+    else if (EXPLICIT_ALLOW_RE.test(bodyLow)) effect = 'ALLOW';
+
+    const actors = Object.entries(ACTOR_KEYWORDS)
+      .filter(([, pats]) => pats.some((p) => p.test(bodyLow)))
+      .map(([k]) => k);
+    let mDir;
+    STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
+    while ((mDir = STRUCTURED_DIRECTIVE_RE.exec(bodyText)) !== null) {
+      if (!actors.includes(mDir[1])) actors.push(mDir[1]);
+    }
+    INLINE_APPLIES_RE.lastIndex = 0;
+    let am;
+    while ((am = INLINE_APPLIES_RE.exec(bodyText)) !== null) {
+      splitCsv(am[1]).forEach((tok) => {
+        if (tok && !actors.includes(tok)) actors.push(tok);
+      });
+    }
+
+    const actions = Object.entries(ACTION_KEYWORDS)
+      .filter(([, pats]) => pats.some((p) => p.test(bodyLow)))
+      .map(([k]) => k);
+    STRUCTURED_DIRECTIVE_RE.lastIndex = 0;
+    while ((mDir = STRUCTURED_DIRECTIVE_RE.exec(bodyText)) !== null) {
+      if (!actions.includes(mDir[2])) actions.push(mDir[2]);
+    }
+
+    const { actor: inferredActor, action: inferredAction } = inferModalActorAction(bodyText);
+    if (inferredActor) {
+      const subjLow = inferredActor.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+      const subjActors = Object.entries(ACTOR_KEYWORDS)
+        .filter(([, pats]) => pats.some((p) => p.test(subjLow)))
+        .map(([k]) => k);
+      if (subjActors.length > 0) {
+        const merged = [...new Set([...subjActors, ...actors])];
+        actors.length = 0;
+        actors.push(...merged);
+      } else if (/(?:Party|Controller|Processor|Recipient|Discloser)$/.test(inferredActor)) {
+        actors.length = 0;
+        actors.push(inferredActor);
+      }
+    }
+    if (actors.length === 0 && inferredActor) actors.push(inferredActor);
+    if (actions.length === 0 && inferredAction) actions.push(inferredAction);
+    else if (actors.length > 0 && actions.length === 0) {
+      actions.push(/(?:govern|security|policy|confidential|return)/i.test(bodyLow) ? 'ComplyWithRule' : defaultAction);
+    } else if (actions.length > 0 && actors.length === 0) {
+      actors.push(defaultActor || 'Organization');
+    }
+
+    const requires = KNOWN_CONTROLS.filter((ctrl) => bodyText.toUpperCase().includes(ctrl));
+    Object.entries(CONDITION_KEYWORDS).forEach(([ck, pats]) => {
+      if (pats.some((p) => p.test(bodyLow)) && !requires.includes(ck)) {
+        requires.push(ck);
+      }
+    });
+    INLINE_REQUIRES_RE.lastIndex = 0;
+    let rm;
+    while ((rm = INLINE_REQUIRES_RE.exec(bodyText)) !== null) {
+      splitCsv(rm[1]).forEach((tokRaw) => {
+        const tok = tokRaw.replace(/\.$/, '');
+        if (tok && /^[A-Z][A-Za-z0-9_]+$/.test(tok) && !requires.includes(tok)) {
+          requires.push(tok);
+        }
+      });
+    }
+
+    const whenControls = [];
+    INLINE_WHEN_RE.lastIndex = 0;
+    let wm;
+    while ((wm = INLINE_WHEN_RE.exec(bodyText)) !== null) {
+      splitCsv(wm[1]).forEach((tokRaw) => {
+        const tok = tokRaw.replace(/\.$/, '');
+        if (tok && /^[A-Z][A-Za-z0-9_]+$/.test(tok) && !whenControls.includes(tok)) {
+          whenControls.push(tok);
+        }
+      });
+    }
+
+    const unlessControls = [];
+    INLINE_UNLESS_RE.lastIndex = 0;
+    let um;
+    while ((um = INLINE_UNLESS_RE.exec(bodyText)) !== null) {
+      const umLow = um[1].toLowerCase();
+      if (umLow.includes('otherwise noted') || umLow.includes('specifically noted') || umLow.includes('expressly')) {
+        continue;
+      }
+      Object.entries(CONDITION_KEYWORDS).forEach(([ck, pats]) => {
+        if (pats.some((p) => p.test(umLow)) && !unlessControls.includes(ck)) {
+          unlessControls.push(ck);
+        }
+      });
+      splitCsv(um[1]).forEach((tokRaw) => {
+        const tok = tokRaw.replace(/\.$/, '');
+        if (tok && /^[A-Z][A-Za-z0-9_]+$/.test(tok) && !unlessControls.includes(tok)) {
+          unlessControls.push(tok);
+        }
+      });
+    }
+    attachConsentException(bodyText, effect, unlessControls, requires);
+
+    const ovTargets = [];
+    INLINE_OVERRIDE_RE.lastIndex = 0;
+    let om;
+    while ((om = INLINE_OVERRIDE_RE.exec(bodyText)) !== null) {
+      const ovChunk = om[1].split(/\b(?:requires|unless|applies)\b/i)[0];
+      ovChunk.split(/[,&\s]+|\band\b/i).forEach((tokRaw) => {
+        const cleaned = tokRaw.replace(/^[\[\]()., ]+|[\[\]()., ]+$/g, '');
+        if (cleaned && CLAUSE_ID_TOKEN_RE.test(cleaned) && !ovTargets.includes(cleaned)) {
+          ovTargets.push(cleaned);
+        }
+      });
+    }
+    ovTargets.forEach((targetId) => {
+      edges.push({
+        id: `edge-ext-${edges.length + 1}`,
+        from: cid,
+        to: targetId,
+        type: 'OVERRIDES',
+        label: `Extracted from ${filename}`,
+      });
+    });
+
+    clauses.push({
+      id: cid,
+      title: heading,
+      sourceDoc: filename,
+      section: secName,
+      lineRange: `L${lineStart}-L${lineEnd}`,
+      verbatimQuote: bodyText.replace(/\s+/g, ' ').trim(),
+      actor: actors[0] || defaultActor,
+      actors: actors.length ? actors : [defaultActor],
+      action: actions[0] || defaultAction,
+      actions: actions.length ? actions : [defaultAction],
+      effect,
+      priority: ovTargets.length ? 115 : effect === 'DENY' ? 60 : 40,
+      requiredControls: requires,
+      whenControls,
+      unlessControls,
+      exempts: [],
+      controls: requires.slice(0, 2),
+      ownerName,
+      ownerTeam,
+    });
+  }
+
+  return {
+    sha256: computeSha256(rawText),
+    filename,
+    clauses,
+    edges,
+  };
+}
+
 /**
- * Deterministic zero-key clause & rule extractor preserving layout line ranges.
- * - "shall not" / "prohibited" / "must not" -> DENY
- * - "may" / "grants" / "eligible" / "permitted" -> ALLOW
- * - "shall" / "must" / "requires" -> REQUIRE
+ * Unified zero-key deterministic extractor supporting Markdown packs, JSON packs,
+ * framework bullet docs, and freeform prose/PDF text with exact line ranges.
  */
 export function extractClausesDeterministic({
   filename = 'Uploaded_Policy.md',
@@ -31,130 +813,29 @@ export function extractClausesDeterministic({
   ownerName = 'Compliance Owner',
   ownerTeam = 'Risk & Governance',
 }) {
-  const lines = String(text).split(/\r?\n/);
-  const clauses = [];
-  const edges = [];
+  const raw = String(text || '');
+  const lower = filename.toLowerCase();
 
-  let chunkStart = 1;
-  let buffer = [];
-
-  const flushChunk = (endLine) => {
-    const body = buffer.join(' ').trim();
-    if (!body) return;
-    const lower = body.toLowerCase();
-
-    let effect = 'REQUIRE';
-    if (/(shall not|prohibited|must not|strictly banned|forbidden)/i.test(lower)) {
-      effect = 'DENY';
-    } else if (/(\bmay\b|\bgrants\b|\beligible\b|\bpermitted\b)/i.test(lower)) {
-      effect = 'ALLOW';
-    }
-
-    const detectedControls = KNOWN_CONTROLS.filter((ctrl) =>
-      body.toUpperCase().includes(ctrl),
-    );
-    if (detectedControls.length === 0) {
-      if (/phi|anonym/i.test(lower)) detectedControls.push('PHI_REDACTED');
-      if (/ciso|security sign/i.test(lower)) detectedControls.push('CISO_SIGNOFF');
-      if (/hsm|token/i.test(lower)) detectedControls.push('HSM_TOKENIZED');
-      if (/dpa|cross-border|eu/i.test(lower)) detectedControls.push('DPA_EXECUTED');
-    }
-
-    const idMatch = body.match(/\[?([A-Z]{2,6}-[A-Z0-9.-]{2,14})\]?/);
-    const id = idMatch ? idMatch[1] : `EXT-${clauses.length + 1}`;
-    const lineRange = `L${chunkStart}-L${endLine}`;
-
-    clauses.push({
-      id,
-      title: body.slice(0, 64),
-      sourceDoc: filename,
-      section: `${clauses.length + 1}.0`,
-      lineRange,
-      verbatimQuote: body,
-      actor: /contractor/i.test(lower)
-        ? 'Contractor'
-        : /release|engineer/i.test(lower)
-          ? 'ReleaseEngineer'
-          : defaultActor,
-      action: /export.*pii/i.test(lower)
-        ? 'EXPORT_PII'
-        : /ledger/i.test(lower)
-          ? 'EXPORT_LEDGER'
-          : defaultAction,
-      effect,
-      requiredControls: detectedControls,
-      ownerName,
-      ownerTeam,
-    });
-
-    const overrideMatch = body.match(/overrides?\s+([A-Z]{2,6}-[A-Z0-9.-]{2,14})/i);
-    if (overrideMatch) {
-      edges.push({
-        id: `edge-ext-${edges.length + 1}`,
-        from: id,
-        to: overrideMatch[1],
-        type: 'OVERRIDES',
-        label: `${id} overrides ${overrideMatch[1]}`,
-      });
-    }
-  };
-
-  lines.forEach((line, idx) => {
-    const trimmed = line.trim();
-    const isHeading = /^(?:#{1,4}\s+|(?:\d+\.)+\s+|\[[A-Z0-9.-]+\]|Clause\s+)/i.test(trimmed);
-    if (!trimmed) {
-      flushChunk(idx);
-      buffer = [];
-      chunkStart = idx + 2;
-    } else if (isHeading && buffer.length > 0) {
-      flushChunk(idx);
-      buffer = [trimmed];
-      chunkStart = idx + 1;
-    } else {
-      if (buffer.length === 0) chunkStart = idx + 1;
-      buffer.push(trimmed);
-    }
-  });
-  flushChunk(lines.length);
-
-  // If dense text yielded a single huge block with multiple sentences, split into sentence rules
-  if (clauses.length === 1 && clauses[0].verbatimQuote.length > 220) {
-    const sentences = clauses[0].verbatimQuote
-      .split(/(?<=[.!?])\s+(?=[A-Z0-9\[])/)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 18)
-      .slice(0, 6);
-    if (sentences.length > 1) {
-      const splitClauses = [];
-      sentences.forEach((sent, i) => {
-        const sub = extractClausesDeterministic({
-          filename,
-          text: sent,
-          defaultActor,
-          defaultAction,
-          ownerName,
-          ownerTeam,
-        });
-        if (sub.clauses[0]) {
-          sub.clauses[0].id = sub.clauses[0].id.startsWith('EXT-')
-            ? `DOC-${i + 1}`
-            : sub.clauses[0].id;
-          sub.clauses[0].lineRange = `L${i + 1}-L${i + 1}`;
-          splitClauses.push(sub.clauses[0]);
-        }
-      });
-      if (splitClauses.length > 1) {
-        return { sha256: computeSha256(text), filename, clauses: splitClauses, edges };
-      }
+  if (lower.endsWith('.json') || (/^\s*\{[\s\S]*"clauses"\s*:/.test(raw))) {
+    try {
+      return parsePolicyJson(raw, filename, ownerName, ownerTeam);
+    } catch {
+      // Fall through to freeform parser
     }
   }
 
-  return {
-    sha256: computeSha256(text),
+  if (raw.includes('### [') && (/^-\s+\*\*Effect:\*\*/im.test(raw) || /^-\s+\*\*Actors:\*\*/im.test(raw))) {
+    return parsePolicyMarkdown(raw, filename, ownerName, ownerTeam);
+  }
+
+  return parseFreeformDocument({
     filename,
-    clauses,
-    edges,
-  };
+    text: raw,
+    defaultActor,
+    defaultAction,
+    ownerName,
+    ownerTeam,
+  });
 }
 
 export function clausesFromLlmExtraction(filename, extracted) {
@@ -169,11 +850,28 @@ export function clausesFromLlmExtraction(filename, extracted) {
       if (!quote) return;
       const effRaw = String(item.effect || 'REQUIRE').toUpperCase();
       const effect = effRaw === 'ALLOW' || effRaw === 'DENY' ? effRaw : 'REQUIRE';
-      const reqs = Array.isArray(item.requires) ? item.requires.filter(Boolean) : [];
-      const lineRange =
-        item.line_start && item.line_end
-          ? `L${item.line_start}-L${item.line_end}`
-          : String(item.lineRange || `L${idx + 1}-L${idx + 1}`);
+      const reqs = Array.isArray(item.requires) ? item.requires.filter(Boolean).map(String) : [];
+      const whenConds = Array.isArray(item.when) ? item.when.filter(Boolean).map(String) : [];
+      const unlConds = Array.isArray(item.unless) ? item.unless.filter(Boolean).map(String) : [];
+      attachConsentException(quote, effect, unlConds, reqs);
+
+      let actors = Array.isArray(item.actors) && item.actors.length
+        ? item.actors.filter(Boolean).map((a) => normalizeActorIdentifier(String(a)))
+        : [];
+      let actions = Array.isArray(item.actions) && item.actions.length
+        ? item.actions.filter(Boolean).map(String)
+        : [];
+      if (actors.length === 0 || actions.length === 0) {
+        const inf = inferModalActorAction(quote);
+        if (actors.length === 0 && inf.actor) actors = [inf.actor];
+        if (actions.length === 0 && inf.action) actions = [inf.action];
+      }
+
+      const ls = Number(item.line_start || item.startLine || idx + 1);
+      const le = Number(item.line_end || item.endLine || ls);
+      const lineRange = String(item.lineRange || `L${ls}-L${le}`);
+      const ovList = Array.isArray(item.overrides) ? item.overrides.filter(Boolean) : [];
+
       clauses.push({
         id,
         title: String(item.title || quote.slice(0, 64)),
@@ -181,24 +879,29 @@ export function clausesFromLlmExtraction(filename, extracted) {
         section: String(item.section || 'Vision OCR'),
         lineRange,
         verbatimQuote: quote,
-        actor: Array.isArray(item.actors) && item.actors[0] ? String(item.actors[0]) : 'VerifiedProvider',
-        action: Array.isArray(item.actions) && item.actions[0] ? String(item.actions[0]) : 'SETTLE_CLAIM',
+        actor: actors[0] || 'VerifiedProvider',
+        actors: actors.length ? actors : ['VerifiedProvider'],
+        action: actions[0] || 'SETTLE_CLAIM',
+        actions: actions.length ? actions : ['SETTLE_CLAIM'],
         effect,
+        priority: ovList.length ? 115 : effect === 'DENY' ? 60 : 40,
         requiredControls: reqs,
-        unlessControls: Array.isArray(item.unless) ? item.unless.filter(Boolean) : [],
+        whenControls: whenConds,
+        unlessControls: unlConds,
+        exempts: Array.isArray(item.exempts) ? item.exempts.map(String) : [],
+        controls: Array.isArray(item.controls) ? item.controls.map(String) : reqs.slice(0, 2),
         ownerName: 'Vision OCR Extracted',
         ownerTeam: 'Uploaded Evidence',
       });
-      (Array.isArray(item.overrides) ? item.overrides : []).forEach((target) => {
-        if (target) {
-          edges.push({
-            id: `edge-vis-${edges.length + 1}`,
-            from: id,
-            to: String(target),
-            type: 'OVERRIDES',
-            label: `${id} overrides ${target}`,
-          });
-        }
+
+      ovList.forEach((target) => {
+        edges.push({
+          id: `edge-vis-${edges.length + 1}`,
+          from: id,
+          to: String(target),
+          type: 'OVERRIDES',
+          label: `${id} overrides ${target}`,
+        });
       });
     });
     return { clauses, edges };
@@ -211,6 +914,8 @@ export function clausesFromLlmExtraction(filename, extracted) {
       : Array.isArray(extracted.missingControls)
         ? extracted.missingControls
         : [];
+    const actors = Array.isArray(extracted.actors) && extracted.actors[0] ? extracted.actors.map(String) : ['VerifiedProvider'];
+    const actions = Array.isArray(extracted.actions) && extracted.actions[0] ? extracted.actions.map(String) : ['SETTLE_CLAIM'];
     clauses.push({
       id,
       title: String(extracted.summary).slice(0, 64),
@@ -218,10 +923,17 @@ export function clausesFromLlmExtraction(filename, extracted) {
       section: 'Vision OCR',
       lineRange: 'L1-L1',
       verbatimQuote: String(extracted.summary),
-      actor: Array.isArray(extracted.actors) && extracted.actors[0] ? String(extracted.actors[0]) : 'VerifiedProvider',
-      action: Array.isArray(extracted.actions) && extracted.actions[0] ? String(extracted.actions[0]) : 'SETTLE_CLAIM',
+      actor: actors[0],
+      actors,
+      action: actions[0],
+      actions,
       effect: Array.isArray(extracted.missingControls) && extracted.missingControls.length > 0 ? 'REQUIRE' : 'ALLOW',
+      priority: 50,
       requiredControls: reqs,
+      whenControls: [],
+      unlessControls: [],
+      exempts: [],
+      controls: reqs.slice(0, 2),
       ownerName: 'Vision OCR Extracted',
       ownerTeam: 'Uploaded Evidence',
     });
@@ -259,7 +971,6 @@ export function normalizeUploadedClaim({ filename = 'upload.png', text = '', gem
     };
   }
 
-  // Zero-key deterministic extraction strictly from actual text
   const lower = String(text || '').toLowerCase();
   const evidenceFlags = [];
   if (/invoice[_\s]?verified|receipt attached/i.test(lower)) evidenceFlags.push('INVOICE_VERIFIED');
@@ -320,9 +1031,6 @@ export function verifyCitationsFailClosed(verdictResult, clauses) {
   };
 }
 
-/**
- * Strips Confluence storage XHTML/HTML into clean line-preserved plain text.
- */
 export function stripConfluenceStorageHtml(html = '') {
   return String(html)
     .replace(/<\/(p|li|h[1-6]|tr|div|br)\s*>/gi, '\n')
@@ -337,9 +1045,6 @@ export function stripConfluenceStorageHtml(html = '') {
     .trim();
 }
 
-/**
- * Extracts plain text recursively from Atlassian Document Format (ADF) JSON.
- */
 export function extractAdfPlainText(adfNode) {
   if (!adfNode) return '';
   if (typeof adfNode === 'string') return adfNode;
@@ -350,10 +1055,6 @@ export function extractAdfPlainText(adfNode) {
   return '';
 }
 
-/**
- * Maps a live Jira issue payload (summary, ADF description, labels, attachments)
- * into a VerdictGraph ClaimCase ready for deterministic evaluation.
- */
 export function inferClaimFromJiraIssue(issueKey, jiraIssue) {
   const fields = jiraIssue?.fields ?? {};
   const summary = fields.summary || `Jira Issue ${issueKey}`;
@@ -403,10 +1104,6 @@ export function inferClaimFromJiraIssue(issueKey, jiraIssue) {
   };
 }
 
-/**
- * Formats a VerdictGraph compliance verdict as valid Atlassian Document Format (ADF)
- * for Jira REST API v3 comments.
- */
 export function buildJiraVerdictAdf(verdictResult, citationCheck) {
   const clause = verdictResult.governingClause;
   const missing = verdictResult.missingControls ?? [];
