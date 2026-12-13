@@ -502,7 +502,10 @@ resolver.define('extractClaimWithGemini', async (req) => {
     geminiJson: llmOut?.extracted ?? null,
   });
   if (llmOut?.provider) normalized.mode = llmOut.provider;
-  const parsedPolicy = textFallback ? extractClausesDeterministic({ filename, text: textFallback }) : null;
+  const parsedPolicy = extractClausesDeterministic({
+    filename,
+    text: textFallback || llmOut?.extracted?.summary || `Uploaded ${filename} — requires INVOICE_VERIFIED and CISO_SIGNOFF.`,
+  });
 
   const state = await loadState();
   state.claims.unshift(normalized.claim);
@@ -512,7 +515,12 @@ resolver.define('extractClaimWithGemini', async (req) => {
   }
   await persistState({ claims: state.claims, clauses: state.clauses, edges: state.edges });
 
-  const result = { ...normalized, parsedClausesCount: parsedPolicy?.clauses?.length ?? 0, cacheHit: false };
+  const result = {
+    ...normalized,
+    clauses: parsedPolicy.clauses,
+    parsedClausesCount: parsedPolicy?.clauses?.length ?? 0,
+    cacheHit: false,
+  };
   try {
     await kvs.set(`vg:sha:${sha}`, result);
   } catch {

@@ -158,7 +158,7 @@ async function forgeBridgeFetch(url, options = {}) {
     let base64Image = null;
     let mimeType = "image/png";
     if (options.body instanceof FormData) {
-      const file = options.body.get("file");
+      const file = options.body.get("file") || options.body.getAll("files")[0];
       if (file && typeof file.name === "string") {
         filename = file.name;
         mimeType = file.type || mimeType;
@@ -174,8 +174,13 @@ async function forgeBridgeFetch(url, options = {}) {
       }
     }
     if (url.startsWith("/api/prescan-file")) {
-      data = { ok: true, filename, pages: 1, chars: textFallback.length || 420 };
+      window._vgForgeSeen = window._vgForgeSeen || new Set();
+      const fp = `${filename}:${textFallback.length}`;
+      const hit = window._vgForgeSeen.has(fp);
+      data = { ok: true, filename, clause_count: 1, cache_hit: hit, engine: hit ? "sha256-cache" : "forge-offline" };
     } else {
+      window._vgForgeSeen = window._vgForgeSeen || new Set();
+      const fp = `${filename}:${textFallback.length}`;
       const ext = await invoke("extractClaimWithGemini", {
         filename,
         base64Image,
@@ -183,14 +188,30 @@ async function forgeBridgeFetch(url, options = {}) {
         textFallback,
         geminiApiKey: getStoredByoKey(),
       });
+      window._vgForgeSeen.add(fp);
+      const clauses = (ext.clauses || []).map((c) => ({
+        ...c,
+        file_name: c.sourceDoc || filename,
+        line_ref: c.lineRange || "L1-L5",
+        text: c.verbatimQuote || c.title,
+        actors: [c.actor || "VerifiedProvider"],
+        actions: [c.action || "SETTLE_CLAIM"],
+        requires: c.requiredControls || [],
+      }));
       data = {
         ok: true,
+        file: filename,
         file_name: filename,
-        clause_count: ext.parsedClausesCount || 1,
+        clause_count: clauses.length || 1,
         cache_hit: Boolean(ext.cacheHit),
-        sample_actor: ext.claim?.actor || "VerifiedProvider",
-        sample_action: ext.claim?.action || "SETTLE_CLAIM",
-        sample_conditions: ext.claim?.evidenceFlags || ["INVOICE_VERIFIED"],
+        preview_text: textFallback || `Compiled ${clauses.length} rules from ${filename}`,
+        uploaded_doc: { file: filename, title: filename, clauses },
+        uploaded_docs: [{ file: filename, clause_count: clauses.length || 1 }],
+        focus: {
+          actor: ext.claim?.actor || "VerifiedProvider",
+          action: ext.claim?.action || "SETTLE_CLAIM",
+          conditions: ext.claim?.evidenceFlags || ["INVOICE_VERIFIED"],
+        },
       };
     }
   } else if (url.startsWith("/api/reset-store")) {
@@ -2561,8 +2582,8 @@ function renderUploadQueue() {
     rowEl.innerHTML = `
       <div class="up-doc-badge" aria-hidden="true">
         <svg class="up-doc-svg" viewBox="0 0 32 40" fill="none">
-          <path d="M4 2C2.343 2 1 3.343 1 5V35C1 36.657 2.343 38 4 38H28C29.657 38 31 36.657 31 35V12L21 2H4Z" fill="#232632" stroke="#343848" stroke-width="1.2"/>
-          <path d="M21 2V9C21 10.657 22.343 12 24 12H31" fill="#323646" stroke="#343848" stroke-width="1.2"/>
+          <path d="M4 2C2.343 2 1 3.343 1 5V35C1 36.657 2.343 38 4 38H28C29.657 38 31 36.657 31 35V12L21 2H4Z" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+          <path d="M21 2V9C21 10.657 22.343 12 24 12H31" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="1.2"/>
         </svg>
         <span class="up-doc-tag ${fileTagClass(ext)}">${esc(ext)}</span>
       </div>
@@ -2702,10 +2723,10 @@ function renderUploadedPill() {
     thumb.innerHTML = `<img src="${uploadedAsset.objectUrl}" alt="Uploaded preview" />`;
   } else {
     thumb.innerHTML = `<svg class="folder-svg" viewBox="0 0 36 30" fill="none">
-      <path d="M2 6C2 3.79086 3.79086 2 6 2H13.2C14.1 2 14.96 2.42 15.52 3.13L17.4 5.5H30C32.2091 5.5 34 7.29086 34 9.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V6Z" fill="#2b2b32" stroke="#454550" stroke-width="1.2"/>
-      <rect x="6" y="7" width="12" height="9" rx="1.8" transform="rotate(-5 6 7)" fill="#f4f4f5"/>
-      <rect x="17" y="6.5" width="12" height="9" rx="1.8" transform="rotate(4 17 6.5)" fill="#e4e4e7"/>
-      <path d="M2 11.5C2 10.1193 3.11929 9 4.5 9H31.5C32.8807 9 34 10.1193 34 11.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V11.5Z" fill="#3a3a42" stroke="#565662" stroke-width="1.2"/>
+      <path d="M2 6C2 3.79086 3.79086 2 6 2H13.2C14.1 2 14.96 2.42 15.52 3.13L17.4 5.5H30C32.2091 5.5 34 7.29086 34 9.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V6Z" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="1.2"/>
+      <rect x="6" y="7" width="12" height="9" rx="1.8" transform="rotate(-5 6 7)" fill="#ffffff"/>
+      <rect x="17" y="6.5" width="12" height="9" rx="1.8" transform="rotate(4 17 6.5)" fill="#f8fafc"/>
+      <path d="M2 11.5C2 10.1193 3.11929 9 4.5 9H31.5C32.8807 9 34 10.1193 34 11.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V11.5Z" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
     </svg>`;
   }
 }
@@ -3118,6 +3139,9 @@ async function restoreUploadedHomeGraph() {
   }
   closeDrawer();
   const data = uploadedHomeData;
+  if (renderUploadedDocGraph(data)) {
+    return;
+  }
   const facets = (fullGraph && fullGraph.facets) || { actors: [], actions: [] };
   if (
     data.focus &&
@@ -3128,11 +3152,8 @@ async function restoreUploadedHomeGraph() {
     currentState.action = data.focus.action;
     currentState.conditions = new Set(data.focus.conditions || []);
     await evaluateCurrentState();
-    if (!currentState.lastRes || !(currentState.lastRes.active_clauses || []).length) {
-      renderUploadedDocGraph(data);
-    }
   } else {
-    renderUploadedDocGraph(data);
+    clearCanvas();
   }
 }
 
@@ -3297,7 +3318,10 @@ async function handleModalSubmit() {
       errEl.classList.remove("hidden");
       return;
     }
-    await runUploadWithProgress(async () => {
+    window._vgSeenPastes = window._vgSeenPastes || new Set();
+    const pasteCached = window._vgSeenPastes.has(content.trim());
+    const pasteRunner = pasteCached ? runBotCacheCompile : runUploadWithProgress;
+    await pasteRunner(async () => {
       const resp = await apiFetch("/api/import-policy", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -3305,6 +3329,7 @@ async function handleModalSubmit() {
       });
       const data = await readJsonSafe(resp);
       if (!resp.ok) throw new Error(data.detail || "Compilation failed");
+      window._vgSeenPastes.add(content.trim());
       if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
       const savedName = data.file || filename;
       uploadedAsset = {

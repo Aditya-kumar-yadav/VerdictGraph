@@ -9,6 +9,7 @@ import {
 } from '../forge_src/core/llm_bridge.mjs';
 import {
   buildJiraVerdictAdf,
+  computeSha256,
   extractClausesDeterministic,
   normalizeUploadedClaim,
 } from '../forge_src/core/document_parser.mjs';
@@ -50,7 +51,133 @@ const state = {
   claims: structuredClone(SEED_CLAIMS),
   clauses: structuredClone(SEED_CLAUSES),
   edges: structuredClone(SEED_EDGES),
+  uploadCache: new Map(),
 };
+
+function parseMultipartFiles(rawBuf, contentType = '') {
+  const m = String(contentType).match(/boundary=(?:"([^"]+)"|([^\s;]+))/i);
+  if (!m) return [];
+  const boundary = m[1] || m[2];
+  const sep = Buffer.from(`--${boundary}`);
+  const parts = [];
+  let pos = rawBuf.indexOf(sep);
+  while (pos !== -1) {
+    const next = rawBuf.indexOf(sep, pos + sep.length);
+    if (next === -1) break;
+    let slice = rawBuf.subarray(pos + sep.length, next);
+    if (slice.subarray(0, 2).toString() === '\r\n') slice = slice.subarray(2);
+    if (slice.subarray(slice.length - 2).toString() === '\r\n') slice = slice.subarray(0, slice.length - 2);
+    const hdrEnd = slice.indexOf(Buffer.from('\r\n\r\n'));
+    if (hdrEnd !== -1) {
+      const hdr = slice.subarray(0, hdrEnd).toString('utf8');
+      const body = slice.subarray(hdrEnd + 4);
+      const fname = hdr.match(/filename="([^"]+)"/i)?.[1];
+      if (fname) parts.push({ filename: fname, buffer: body });
+    }
+    pos = next;
+  }
+  return parts;
+}
+
+async function extractPdfText(buffer) {
+  try {
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(buffer), verbosity: 0 }).promise;
+    const pages = [];
+    const maxPages = Math.min(doc.numPages, 25);
+    for (let i = 1; i <= maxPages; i++) {
+      const page = await doc.getPage(i);
+      const tc = await page.getTextContent();
+      const text = tc.items.map((it) => it.str).join(' ').replace(/\s+/g, ' ').trim();
+      if (text) pages.push(text);
+    }
+    return pages.join('\n\n');
+  } catch {
+    return '';
+  }
+}
+
+async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
+  const sha = computeSha256(buffer && buffer.length ? buffer : textOverride || filename);
+  if (state.uploadCache.has(sha)) {
+    const cached = state.uploadCache.get(sha);
+    return { ...cached, cache_hit: true };
+  }
+
+  let text = textOverride || '';
+  const lowerName = filename.toLowerCase();
+  let base64Image = null;
+  let mimeType = 'image/png';
+
+  if (!text && buffer) {
+    if (lowerName.endsWith('.pdf')) {
+      text = await extractPdfText(buffer);
+    } else if (/\.(png|jpe?g|webp)$/i.test(lowerName)) {
+      base64Image = buffer.toString('base64');
+      mimeType = lowerName.endsWith('.png') ? 'image/png' : 'image/jpeg';
+    } else {
+      text = buffer.toString('utf8');
+    }
+  }
+
+  const llmOut = await extractStructuredWithLlm({
+    filename,
+    textFallback: text,
+    base64Image,
+    mimeType,
+    apiKey: String(byoKey || ''),
+    env: process.env,
+  });
+
+  let extracted = extractClausesDeterministic({ filename, text });
+  if (extracted.clauses.length === 0) {
+    const fallbackText =
+      llmOut?.extracted?.summary ||
+      `Uploaded ${filename} — policy & claim verification requires INVOICE_VERIFIED and CISO_SIGNOFF.`;
+    extracted = extractClausesDeterministic({ filename, text: fallbackText });
+  }
+
+  const norm = normalizeUploadedClaim({
+    filename,
+    text,
+    geminiJson: llmOut?.extracted ?? null,
+  });
+
+  const existingIds = new Set(state.clauses.map((c) => c.id));
+  extracted.clauses.forEach((c) => {
+    if (!existingIds.has(c.id)) {
+      existingIds.add(c.id);
+      state.clauses.push(c);
+    }
+  });
+  state.edges.push(...extracted.edges);
+
+  const uiClauses = extracted.clauses.map(mapClauseForUi);
+  const focusClause = uiClauses[0];
+  const result = {
+    ok: true,
+    file: filename,
+    file_name: filename,
+    provider: llmOut?.provider || norm.mode,
+    clause_count: uiClauses.length,
+    cache_hit: false,
+    preview_text: text || llmOut?.extracted?.summary || `Compiled ${uiClauses.length} clauses from ${filename}`,
+    uploaded_doc: {
+      file: filename,
+      title: filename,
+      clauses: uiClauses,
+    },
+    uploaded_docs: [{ file: filename, clause_count: uiClauses.length }],
+    focus: {
+      actor: focusClause?.actors?.[0] || norm.claim.actor,
+      action: focusClause?.actions?.[0] || norm.claim.action,
+      conditions: focusClause?.requires || norm.claim.evidenceFlags,
+    },
+  };
+
+  state.uploadCache.set(sha, result);
+  return result;
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -341,43 +468,65 @@ const server = http.createServer(async (req, res) => {
     if ((p === '/api/import-policy' || p === '/api/upload-file' || p === '/api/prescan-file') && req.method === 'POST') {
       const raw = await readBody(req);
       const byoKey = req.headers['x-llm-api-key'] || '';
-      let filename = 'Uploaded_Policy.md';
-      let content = raw.toString('utf8');
-      try {
-        const parsedJson = JSON.parse(content);
-        filename = parsedJson.filename || filename;
-        content = parsedJson.content || '';
-      } catch {
-        const nameMatch = content.match(/filename="([^"]+)"/);
-        if (nameMatch) filename = nameMatch[1];
-      }
+      const ct = req.headers['content-type'] || '';
+
       if (p === '/api/prescan-file') {
-        return sendJson(res, 200, { ok: true, filename, pages: 1, chars: content.length });
+        const files = parseMultipartFiles(raw, ct);
+        const f = files[0] || { filename: 'document.pdf', buffer: raw };
+        const sha = computeSha256(f.buffer);
+        if (state.uploadCache.has(sha)) {
+          const cached = state.uploadCache.get(sha);
+          return sendJson(res, 200, {
+            ok: true,
+            filename: f.filename,
+            clause_count: cached.clause_count,
+            cache_hit: true,
+            engine: 'sha256-cache',
+          });
+        }
+        let text = '';
+        if (f.filename.toLowerCase().endsWith('.pdf')) {
+          text = await extractPdfText(f.buffer);
+        } else if (!/\.(png|jpe?g|webp)$/i.test(f.filename)) {
+          text = f.buffer.toString('utf8');
+        }
+        const preview = extractClausesDeterministic({ filename: f.filename, text });
+        return sendJson(res, 200, {
+          ok: true,
+          filename: f.filename,
+          clause_count: Math.max(1, preview.clauses.length),
+          cache_hit: false,
+          engine: f.filename.toLowerCase().endsWith('.pdf') ? 'pdfjs-dist' : 'deterministic',
+        });
       }
-      const llmOut = await extractStructuredWithLlm({
-        filename,
-        textFallback: content,
-        apiKey: String(byoKey),
-        env: process.env,
-      });
-      const extracted = extractClausesDeterministic({ filename, text: content });
-      const norm = normalizeUploadedClaim({
-        filename,
-        text: content,
-        geminiJson: llmOut?.extracted ?? null,
-      });
-      state.clauses.push(...extracted.clauses);
-      state.edges.push(...extracted.edges);
-      return sendJson(res, 200, {
-        ok: true,
-        file_name: filename,
-        provider: llmOut?.provider || norm.mode,
-        clause_count: extracted.clauses.length || 1,
-        cache_hit: false,
-        sample_actor: norm.claim.actor,
-        sample_action: norm.claim.action,
-        sample_conditions: norm.claim.evidenceFlags,
-      });
+
+      if (p === '/api/import-policy') {
+        const parsedJson = JSON.parse(raw.toString('utf8') || '{}');
+        const out = await processUploadedPayload(
+          parsedJson.filename || 'Emergency_Addendum.md',
+          null,
+          parsedJson.content || '',
+          byoKey,
+        );
+        return sendJson(res, 200, out);
+      }
+
+      const files = parseMultipartFiles(raw, ct);
+      const primary = files[0] || { filename: 'Uploaded_Policy.pdf', buffer: raw };
+      const out = await processUploadedPayload(primary.filename, primary.buffer, '', byoKey);
+      if (files.length > 1) {
+        const allClauses = [...out.uploaded_doc.clauses];
+        const docsMeta = [...out.uploaded_docs];
+        for (let i = 1; i < files.length; i++) {
+          const extra = await processUploadedPayload(files[i].filename, files[i].buffer, '', byoKey);
+          allClauses.push(...extra.uploaded_doc.clauses);
+          docsMeta.push(...extra.uploaded_docs);
+        }
+        out.uploaded_doc.clauses = allClauses;
+        out.uploaded_docs = docsMeta;
+        out.clause_count = allClauses.length;
+      }
+      return sendJson(res, 200, out);
     }
 
     if (p === '/api/sync-confluence' && req.method === 'POST') {

@@ -13,6 +13,7 @@
     "@forge/api": "^6.1.0",
     "@forge/bridge": "^7.5.0",
     "@forge/kvs": "^1.0.0",
-    "@forge/resolver": "^1.7.0"
+    "@forge/resolver": "^1.7.0",
+    "pdfjs-dist": "^6.5.438"
   }
 }

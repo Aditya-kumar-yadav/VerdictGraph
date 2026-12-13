@@ -10,7 +10,11 @@ const KNOWN_CONTROLS = [
 ];
 
 export function computeSha256(content) {
-  return createHash('sha256').update(String(content ?? '')).digest('hex');
+  const input =
+    content instanceof Uint8Array || Buffer.isBuffer(content)
+      ? content
+      : String(content ?? '');
+  return createHash('sha256').update(input).digest('hex');
 }
 
 /**
@@ -97,16 +101,53 @@ export function extractClausesDeterministic({
 
   lines.forEach((line, idx) => {
     const trimmed = line.trim();
+    const isHeading = /^(?:#{1,4}\s+|(?:\d+\.)+\s+|\[[A-Z0-9.-]+\]|Clause\s+)/i.test(trimmed);
     if (!trimmed) {
       flushChunk(idx);
       buffer = [];
       chunkStart = idx + 2;
+    } else if (isHeading && buffer.length > 0) {
+      flushChunk(idx);
+      buffer = [trimmed];
+      chunkStart = idx + 1;
     } else {
       if (buffer.length === 0) chunkStart = idx + 1;
       buffer.push(trimmed);
     }
   });
   flushChunk(lines.length);
+
+  // If dense text yielded a single huge block with multiple sentences, split into sentence rules
+  if (clauses.length === 1 && clauses[0].verbatimQuote.length > 220) {
+    const sentences = clauses[0].verbatimQuote
+      .split(/(?<=[.!?])\s+(?=[A-Z0-9\[])/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 18)
+      .slice(0, 6);
+    if (sentences.length > 1) {
+      const splitClauses = [];
+      sentences.forEach((sent, i) => {
+        const sub = extractClausesDeterministic({
+          filename,
+          text: sent,
+          defaultActor,
+          defaultAction,
+          ownerName,
+          ownerTeam,
+        });
+        if (sub.clauses[0]) {
+          sub.clauses[0].id = sub.clauses[0].id.startsWith('EXT-')
+            ? `DOC-${i + 1}`
+            : sub.clauses[0].id;
+          sub.clauses[0].lineRange = `L${i + 1}-L${i + 1}`;
+          splitClauses.push(sub.clauses[0]);
+        }
+      });
+      if (splitClauses.length > 1) {
+        return { sha256: computeSha256(text), filename, clauses: splitClauses, edges };
+      }
+    }
+  }
 
   return {
     sha256: computeSha256(text),
