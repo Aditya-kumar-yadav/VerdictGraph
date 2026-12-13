@@ -60,7 +60,33 @@ const state = {
   uploadCache: new Map(),
   ocrCache: new Map(),
   pdfCache: new Map(),
+  envLlmBlockedUntil: 0,
 };
+
+function canTryEnvLlm(byoKey) {
+  return Boolean(String(byoKey || '').trim()) || Date.now() >= state.envLlmBlockedUntil;
+}
+
+async function runLlmWithFastEnvCircuit({ filename, textFallback, base64Image, mimeType, byoKey }) {
+  const hasByo = Boolean(String(byoKey || '').trim());
+  if (!hasByo && Date.now() < state.envLlmBlockedUntil) return null;
+  const maxWaitMs = hasByo ? 10500 : 2200;
+  const timer = new Promise((resolve) => setTimeout(() => resolve({ __timedOut: true }), maxWaitMs));
+  const llmPromise = extractStructuredWithLlm({
+    filename,
+    textFallback,
+    base64Image,
+    mimeType,
+    apiKey: String(byoKey || ''),
+    env: process.env,
+  });
+  const res = await Promise.race([llmPromise, timer]);
+  if (!res || res.__timedOut) {
+    if (!hasByo) state.envLlmBlockedUntil = Date.now() + 60_000;
+    return null;
+  }
+  return res;
+}
 
 async function extractWindowsOcr(buffer, filename = 'img.png') {
   if (process.platform !== 'win32') return '';
@@ -290,22 +316,21 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
   let extracted = { clauses: [], edges: [] };
 
   if (isImage && base64Image) {
-    // Images: try Vision LLM structured extraction if configured, otherwise real Windows OCR / Tesseract
-    llmOut = await extractStructuredWithLlm({
-      filename,
-      textFallback: '',
-      base64Image,
-      mimeType,
-      apiKey: String(byoKey || ''),
-      env: process.env,
-    });
+    // Run local OCR & Vision LLM in parallel so real-time latency doesn't stack
+    const ocrPromise = extractImageOcrText(buffer, sha, filename);
+    const llmPromise = canTryEnvLlm(byoKey)
+      ? runLlmWithFastEnvCircuit({ filename, textFallback: '', base64Image, mimeType, byoKey })
+      : Promise.resolve(null);
+
+    const [ocrText, visionOut] = await Promise.all([ocrPromise, llmPromise]);
+    llmOut = visionOut;
     extracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
     if (!text && llmOut?.extracted?.verbatim_text) {
       text = String(llmOut.extracted.verbatim_text);
     }
     if (extracted.clauses.length === 0) {
       if (!text) {
-        text = await extractImageOcrText(buffer, sha, filename);
+        text = ocrText;
         ocrUsed = Boolean(text);
         if (ocrUsed) provider = process.platform === 'win32' ? 'windows-ocr' : 'tesseract-ocr';
       }
@@ -321,14 +346,13 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
       extracted = extractClausesDeterministic({ filename, text });
     }
     // Only call LLM fallback when deterministic extraction found 0 clauses on unstructured prose
-    if (extracted.clauses.length === 0 && text.trim()) {
-      llmOut = await extractStructuredWithLlm({
+    if (extracted.clauses.length === 0 && text.trim() && canTryEnvLlm(byoKey)) {
+      llmOut = await runLlmWithFastEnvCircuit({
         filename,
         textFallback: text,
         base64Image: null,
         mimeType: 'text/plain',
-        apiKey: String(byoKey || ''),
-        env: process.env,
+        byoKey,
       });
       extracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
       if (llmOut?.provider && extracted.clauses.length > 0) provider = llmOut.provider;
@@ -367,6 +391,11 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
 
   const uiClauses = extracted.clauses.map(mapClauseForUi);
   const focusClause = uiClauses[0];
+  const ruleReqSet = new Set([...(focusClause?.requires ?? []), ...(focusClause?.unless_conds ?? [])]);
+  const isPolicyText = /\b(?:shall(?:\s+not)?|must(?:\s+not)?|prohibit(?:ed)?|requires?|without|unless|missing|enable)\b/i.test(text);
+  const focusConditions = (Array.isArray(norm.claim.evidenceFlags) ? norm.claim.evidenceFlags : []).filter(
+    (f) => !(isPolicyText && ruleReqSet.has(f)),
+  );
   const result = {
     ok: true,
     file: filename,
@@ -384,7 +413,7 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
     focus: {
       actor: focusClause?.actors?.[0] || norm.claim.actor,
       action: focusClause?.actions?.[0] || norm.claim.action,
-      conditions: focusClause?.requires || norm.claim.evidenceFlags,
+      conditions: focusConditions,
     },
   };
 

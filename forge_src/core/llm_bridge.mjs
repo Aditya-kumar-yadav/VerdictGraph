@@ -4,6 +4,58 @@
  * with clean fallback when no API key is present.
  */
 
+export function extractJsonObject(rawText = '') {
+  const text = String(rawText || '').trim();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    // Strip ```json ... ``` fences or locate balanced JSON object
+  }
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) {
+    try {
+      return JSON.parse(fenced[1].trim());
+    } catch {
+      // Continue to balanced scan
+    }
+  }
+  const start = text.indexOf('{');
+  if (start === -1) return null;
+  let depth = 0;
+  let inStr = false;
+  let escape = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escape = true;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = !inStr;
+      continue;
+    }
+    if (!inStr) {
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            return JSON.parse(text.slice(start, i + 1));
+          } catch {
+            return null;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function resolveProviderFromKey(apiKey, env = {}) {
   const key = String(apiKey || '').trim();
   const covexKey = key.startsWith('bx-') ? key : !key ? String(env.COVEXCODE_API_KEY || '').trim() : '';
@@ -65,6 +117,7 @@ export async function extractStructuredWithLlm({
           ]
         : `${prompt}\nFilename: ${filename}\nText:\n${textFallback.slice(0, 8000)}`;
 
+      const timeoutMs = base64Image ? 10000 : 5000;
       const res = await fetchFn(`${cfg.endpoint}/chat/completions`, {
         method: 'POST',
         headers: {
@@ -80,14 +133,16 @@ export async function extractStructuredWithLlm({
           response_format: { type: 'json_object' },
           temperature: 0.1,
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
       });
       if (!res.ok) return null;
       const data = await res.json();
       const rawText = data?.choices?.[0]?.message?.content ?? '{}';
+      const extracted = extractJsonObject(rawText);
+      if (!extracted) return null;
       return {
         provider: `${cfg.provider}:${cfg.model}`,
-        extracted: JSON.parse(rawText),
+        extracted,
       };
     }
 
@@ -96,6 +151,7 @@ export async function extractStructuredWithLlm({
       if (textFallback) parts.push({ text: `Document text:\n${textFallback.slice(0, 8000)}` });
       if (base64Image) parts.push({ inline_data: { mime_type: mimeType, data: base64Image } });
 
+      const timeoutMs = base64Image ? 10000 : 5000;
       const res = await fetchFn(`${cfg.endpoint}?key=${encodeURIComponent(cfg.apiKey)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -103,14 +159,16 @@ export async function extractStructuredWithLlm({
           contents: [{ parts }],
           generationConfig: { responseMimeType: 'application/json' },
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
       });
       if (!res.ok) return null;
       const data = await res.json();
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
+      const extracted = extractJsonObject(rawText);
+      if (!extracted) return null;
       return {
         provider: `${cfg.provider}:${cfg.model}`,
-        extracted: JSON.parse(rawText),
+        extracted,
       };
     }
   } catch {

@@ -2999,10 +2999,11 @@ function renderUploadedDocGraph(data) {
     badgeClass: "nb-allow",
     rows: rootRows,
     footerKey: "Store",
-    footerVal: data.cache_hit ? "SHA-256 Cache" : "data/policies.rl",
+    footerVal: data.cache_hit ? "SHA-256 Cache" : "VerdictGraph Store",
     footerClass: "v-muted",
   });
 
+  const condSet = new Set();
   const baseY = Math.max(82, 260 - (shown.length * 244) / 2);
   shown.forEach((c, idx) => {
     const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
@@ -3014,6 +3015,14 @@ function renderUploadedDocGraph(data) {
     }
     if ((c.requires || []).length > 0) {
       subRows.push({ key: "Requires", value: c.requires.join(", "), valClass: "v-blue" });
+      c.requires.forEach((r) => condSet.add(r));
+    }
+    if ((c.unless_conds || []).length > 0) {
+      subRows.push({ key: "Unless", value: c.unless_conds.join(", "), valClass: "v-amber" });
+      c.unless_conds.forEach((u) => condSet.add(u));
+    }
+    if ((c.triggered_by || []).length > 0) {
+      c.triggered_by.forEach((t) => condSet.add(t));
     }
     const rawSnippet = (c.text || c.title || "").trim();
     const secLabel = c.section && !c.section.startsWith("Page ") ? c.section : c.title;
@@ -3057,16 +3066,88 @@ function renderUploadedDocGraph(data) {
       kind: "normal",
       reason: `${fileName} contains ${c.id} (${c.line_ref})`,
     });
+    if ((c.requires || []).length === 0 && (c.unless_conds || []).length === 0) {
+      wires.push({
+        from: `out-${c.id}`,
+        to: "in-verdict",
+        fromNode: c.id,
+        toNode: "out-verdict",
+        isPrimary: true,
+        label: "INDEXED_IN",
+        color: c.effect === "DENY" ? WIRE_COLORS.VERDICT_DENY : WIRE_COLORS.VERDICT_ALLOW,
+        kind: "normal",
+        reason: `${c.id} indexed in VerdictGraph Store`,
+      });
+    }
+  });
+
+  const condList = Array.from(condSet).slice(0, 5);
+  const verdictX = condList.length > 0 ? 1120 : 810;
+  condList.forEach((cond, cIdx) => {
+    const condNodeId = `cond-up-${cond}`;
+    const ownerInfo = (fullGraph?.owners || TEAMWORK_OWNERS || {})[cond] || {};
+    nodes.push({
+      id: condNodeId,
+      kind: "condition",
+      compact: true,
+      cardTone: "tone-cause",
+      x: 780,
+      y: 110 + cIdx * 114,
+      headerIcon: NODE_ICONS.condition,
+      headerTitle: cond,
+      badge: "GUARD",
+      badgeClass: "nb-cause",
+      rows: [
+        {
+          key: "Status",
+          type: "toggle",
+          field: "condition",
+          condKey: cond,
+          active: currentState.conditions.has(cond),
+          inPort: `in-cond-${cond}`,
+          outPort: `out-cond-${cond}`,
+          portColor: "p-amber",
+        },
+        ...(ownerInfo.ownerName ? [{ key: "Owner", value: ownerInfo.ownerName, valClass: "v-muted" }] : []),
+      ],
+    });
+    shown.forEach((c) => {
+      if ((c.requires || []).includes(cond)) {
+        wires.push({
+          from: `out-${c.id}`,
+          to: `in-cond-${cond}`,
+          fromNode: c.id,
+          toNode: condNodeId,
+          isPrimary: true,
+          label: "REQUIRES",
+          color: WIRE_COLORS.REQUIRES_GAP,
+          kind: "normal",
+          reason: `${c.id} requires safeguard ${cond}`,
+        });
+      } else if ((c.unless_conds || []).includes(cond)) {
+        wires.push({
+          from: `out-${c.id}`,
+          to: `in-cond-${cond}`,
+          fromNode: c.id,
+          toNode: condNodeId,
+          isPrimary: true,
+          label: "UNLESS",
+          color: WIRE_COLORS.UNLESS,
+          kind: "exception",
+          reason: `${c.id} lifted when ${cond} holds`,
+        });
+      }
+    });
     wires.push({
-      from: `out-${c.id}`,
+      from: `out-cond-${cond}`,
       to: "in-verdict",
-      fromNode: c.id,
+      fromNode: condNodeId,
       toNode: "out-verdict",
       isPrimary: true,
-      label: "INDEXED_IN",
-      color: c.effect === "DENY" ? WIRE_COLORS.VERDICT_DENY : WIRE_COLORS.VERDICT_ALLOW,
+      label: "GATES",
+      color: WIRE_COLORS.NEUTRAL,
       kind: "normal",
-      reason: `${c.id} indexed in VerdictGraph Store`,
+      reason: `${cond} gates final verdict`,
     });
   });
 
@@ -3105,7 +3186,7 @@ function renderUploadedDocGraph(data) {
     floatTag: "Outcome",
     verdictCard: true,
     cardTone: "tone-allow",
-    x: 810,
+    x: verdictX,
     y: 230,
     headerIcon: NODE_ICONS.verdict,
     headerTitle: "VerdictGraph Ready",
@@ -3170,9 +3251,6 @@ async function restoreUploadedHomeGraph() {
   }
   closeDrawer();
   const data = uploadedHomeData;
-  if (renderUploadedDocGraph(data)) {
-    return;
-  }
   const facets = (fullGraph && fullGraph.facets) || { actors: [], actions: [] };
   if (
     data.focus &&
@@ -3183,9 +3261,12 @@ async function restoreUploadedHomeGraph() {
     currentState.action = data.focus.action;
     currentState.conditions = new Set(data.focus.conditions || []);
     await evaluateCurrentState();
-  } else {
-    clearCanvas();
+    return;
   }
+  if (renderUploadedDocGraph(data)) {
+    return;
+  }
+  clearCanvas();
 }
 
 let botCacheBubbleTimer = null;
@@ -3274,10 +3355,10 @@ async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") 
   try {
     const data = await doRequestFn();
     clearInterval(ticker);
-    setProgressRing(92, data.cache_hit ? "Loaded from SHA-256 cache ✓" : "Finalizing VerdictGraph store…");
-    await new Promise((r) => setTimeout(r, data.cache_hit ? 140 : 220));
+    setProgressRing(92, data.cache_hit ? "Loaded from SHA-256 cache ✓" : "Rendering graph nodes & safeguards…");
+    await new Promise((r) => setTimeout(r, data.cache_hit ? 40 : 80));
     setProgressRing(100, data.cache_hit ? "Instant cache hit · Teamwork Graph" : "Compiled into VerdictGraph Store");
-    await new Promise((r) => setTimeout(r, data.cache_hit ? 350 : 650));
+    await new Promise((r) => setTimeout(r, data.cache_hit ? 120 : 180));
 
     setModalOpen(false);
     closeDrawer();

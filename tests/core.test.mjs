@@ -9,6 +9,7 @@ import {
   verifyCitationsFailClosed,
 } from '../forge_src/core/document_parser.mjs';
 import {
+  extractJsonObject,
   extractStructuredWithLlm,
   resolveProviderFromKey,
   synthesizeGroundedAnswer,
@@ -336,4 +337,23 @@ test('multi-hop evaluation: TRIGGERED_BY, UNLESS lifting, unconditional DENY, an
   );
   assert.equal(hardBan.verdict, 'DENIED');
   assert.deepEqual(hardBan.missingControls, []);
+});
+
+test('extractJsonObject parses markdown-fenced and prose-wrapped Vision LLM outputs', async () => {
+  const fenced = 'Here is the extracted JSON:\n```json\n{"claimId":"CLM-888","clauses":[{"id":"V-1","effect":"DENY","actors":["Vendor"],"actions":["ExportPII"],"requires":["CISO_SIGNOFF"],"verbatim_quote":"Vendors shall not export PII."}]}\n```';
+  const parsed = extractJsonObject(fenced);
+  assert.equal(parsed.claimId, 'CLM-888');
+  assert.equal(parsed.clauses[0].id, 'V-1');
+
+  const visExt = await extractStructuredWithLlm({
+    filename: 'scan.png',
+    base64Image: 'AAAA',
+    env: { COVEXCODE_API_KEY: 'bx-test', COVEXCODE_MODEL: 'deepseek-v4-flash' },
+    fetchFn: async () => ({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: fenced } }] }),
+    }),
+  });
+  assert.equal(visExt.extracted.clauses.length, 1);
+  assert.equal(visExt.extracted.clauses[0].requires[0], 'CISO_SIGNOFF');
 });
