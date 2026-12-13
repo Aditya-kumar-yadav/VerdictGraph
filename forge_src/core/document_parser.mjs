@@ -113,7 +113,34 @@ const MODAL_ACTOR_ACTION_RE =
   /(?:^|[.;:\n]\s*)(?:(?:upon|during|before|after)\s+[^,]{3,40},\s*)?((?:the\s+)?[A-Za-z][A-Za-z0-9_-]{1,30}(?:\s+(?!shall\b|will\b|must\b|may\b|should\b|agrees?\b|is\b|are\b)[A-Za-z0-9_-]{2,24}){0,2})\s+(?:shall\s+not|will\s+not|must\s+not|may\s+not|should\s+not|cannot|can't|won't|agrees?\s+not\s+to|is\s+prohibited\s+from|are\s+prohibited\s+from|shall|must|may|should|agrees?\s+to|hereby\s+grants?|grants?)\s+(?!not\b)([a-zA-Z][a-zA-Z0-9_-]{2,20}(?:\s+[a-zA-Z0-9_-]{2,24}){0,4})/i;
 
 const GENERIC_FILE_PREFIX_RE =
-  /^(?:IMAGES?|IMG|SCAN|PHOTO|PIC|DOC|DOCUMENT|FILE|UPLOAD|PAGE|SCREENSHOT|UNTITLED)(?:[-_\s]*\d+)?$/i;
+  /^(?:IMAGES?|IMG|SCAN|PHOTO|PIC|DOC|DOCUMENT|FILE|UPLOAD|PAGE|SCREENSHOT|UNTITLED|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{14,})(?:[-_\s]*\d+)?$/i;
+
+const UUID_OR_HEX_FILENAME_RE =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})(?:[-_\s]*\d+)?$/i;
+
+export function extractDocumentMetaLabel(rawText = '') {
+  const txt = String(rawText || '');
+  const idMatch = txt.match(/(?:Document\s*ID|Policy\s*ID|Doc\s*ID|Document\s*Code)\s*[:\-—]\s*`?([A-Z]{2,12}[A-Z0-9._-]{2,32})`?/i);
+  if (idMatch) return idMatch[1].trim();
+  const tokenMatch = txt.match(/\b([A-Z]{2,8}-POL-[0-9]+(?:\.[0-9]+)*(?:-REV\d+)?)\b/);
+  if (tokenMatch) return tokenMatch[1].trim();
+  const h1Match = txt.match(/^#\s+([^\n]{3,48})$/m);
+  if (h1Match) return h1Match[1].trim();
+  return '';
+}
+
+export function resolveDisplaySourceName(filename = 'Uploaded_Policy.md', rawText = '', extracted = null) {
+  const cleanName = path.basename(String(filename || 'Uploaded_Policy.md'));
+  const parsed = path.parse(cleanName);
+  const ext = parsed.ext || '.md';
+  const metaLabel = extractDocumentMetaLabel(rawText)
+    || (extracted && typeof extracted === 'object' && extracted.documentId ? String(extracted.documentId).trim() : '');
+  if (UUID_OR_HEX_FILENAME_RE.test(parsed.name)) {
+    if (metaLabel) return metaLabel.replace(/[^\w.-]+/g, '-');
+    return `Uploaded_Policy${ext}`;
+  }
+  return cleanName;
+}
 
 const WITHOUT_CONSENT_RE =
   /\b(?:without|absent|unless)\s+(?:first\s+)?(?:obtaining\s+)?(?:the\s+)?(?:prior\s+)?(?:express\s+)?(?:written\s+)?(?:consent|permission|authorization)\b/i;
@@ -125,6 +152,7 @@ const ACTOR_KEYWORDS = {
   DataProcessor: [/\bdata processors?\b/i, /\bprocessors?\b/i],
   VerifiedProvider: [/\bverifiedproviders?\b/i, /\bverified providers?\b/i, /\boutpatient\b/i, /\bmedical providers?\b/i, /\bhealthcare providers?\b/i],
   ReleaseEngineer: [/\breleaseengineers?\b/i, /\brelease engineers?\b/i],
+  ExternalContractor: [/\bexternalcontractor\b/i, /\bexternal contractors?\b/i],
   Contractor: [/\bcontractors?\b/i, /\bfreelancers?\b/i, /\bexternal (?:party|staff|developer|personnel)\b/i],
   Vendor: [/\bvendors?\b/i, /\bsuppliers?\b/i, /\bthird[- ]part(?:y|ies)\b/i, /\bservice providers?\b/i],
   FullTimeEmployee: [/\bemployees?\b/i, /\bpersonnel\b/i, /\bworkforce\b/i, /\bfulltimeemployee\b/i],
@@ -408,8 +436,9 @@ function deriveClausePrefix(stem = '', secName = '', bodyText = '') {
 }
 
 export function parsePolicyMarkdown(rawText = '', filename = 'Uploaded_Policy.md', ownerName = 'Compliance Owner', ownerTeam = 'Risk & Governance') {
+  const displaySource = resolveDisplaySourceName(filename, rawText);
   const lines = String(rawText).split(/\r?\n/);
-  const stem = path.parse(filename).name || 'POLICY';
+  const stem = path.parse(displaySource).name || 'POLICY';
   let currentSection = 'General';
   const clauses = [];
   const edges = [];
@@ -447,7 +476,7 @@ export function parsePolicyMarkdown(rawText = '', filename = 'Uploaded_Policy.md
       current = {
         id,
         title,
-        sourceDoc: filename,
+        sourceDoc: displaySource,
         section: currentSection,
         startLine: lineNo,
         lineRange: `L${lineNo}-L${lineNo}`,
@@ -508,7 +537,7 @@ export function parsePolicyMarkdown(rawText = '', filename = 'Uploaded_Policy.md
   }
   return {
     sha256: computeSha256(rawText),
-    filename,
+    filename: displaySource,
     docId: `DOC-${stem.toUpperCase().slice(0, 16)}`,
     clauses,
     edges,
@@ -517,6 +546,7 @@ export function parsePolicyMarkdown(rawText = '', filename = 'Uploaded_Policy.md
 
 export function parsePolicyJson(rawText = '', filename = 'policy.json', ownerName = 'Compliance Owner', ownerTeam = 'Risk & Governance') {
   const payload = JSON.parse(rawText);
+  const displaySource = payload?.id ? String(payload.id) : resolveDisplaySourceName(filename, rawText);
   const rawClauses = Array.isArray(payload?.clauses) ? payload.clauses : [];
   const clauses = [];
   const edges = [];
@@ -534,7 +564,7 @@ export function parsePolicyJson(rawText = '', filename = 'policy.json', ownerNam
     clauses.push({
       id,
       title: String(item.title || id),
-      sourceDoc: filename,
+      sourceDoc: displaySource,
       section: String(item.section || 'General'),
       lineRange: String(item.lineRange || `L${ls}-L${le}`),
       verbatimQuote: String(item.text || item.verbatimQuote || item.title || id),
@@ -586,7 +616,8 @@ export function parseFreeformDocument({
   pageNum = null,
 }) {
   const rawText = normalizeOcrSpacing(String(text || ''));
-  const stem = path.parse(filename).name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toUpperCase() || 'DOC';
+  const displaySource = resolveDisplaySourceName(filename, rawText);
+  const stem = path.parse(displaySource).name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toUpperCase() || 'DOC';
   const cleanedText = cleanDocumentNoise(rawText);
   const hasMdClauses = /^#{2,3}\s+/m.test(rawText);
   const codeEntries = !hasMdClauses ? extractStructuredCodeBlocks(cleanedText) : [];
@@ -847,7 +878,7 @@ export function parseFreeformDocument({
     clauses.push({
       id: cid,
       title: heading,
-      sourceDoc: filename,
+      sourceDoc: displaySource,
       section: secName,
       lineRange: `L${lineStart}-L${lineEnd}`,
       verbatimQuote: bodyText.replace(/\s+/g, ' ').trim(),
@@ -912,8 +943,9 @@ export function extractClausesDeterministic({
   });
 }
 
-export function clausesFromLlmExtraction(filename, extracted) {
+export function clausesFromLlmExtraction(filename, extracted, textHint = '') {
   if (!extracted || typeof extracted !== 'object') return { clauses: [], edges: [] };
+  const displaySource = resolveDisplaySourceName(filename, textHint || String(extracted.verbatim_text || ''), extracted);
   const clauses = [];
   const edges = [];
 
@@ -949,7 +981,7 @@ export function clausesFromLlmExtraction(filename, extracted) {
       clauses.push({
         id,
         title: String(item.title || quote.slice(0, 64)),
-        sourceDoc: filename,
+        sourceDoc: displaySource,
         section: String(item.section || 'Vision OCR'),
         lineRange,
         verbatimQuote: quote,
@@ -993,7 +1025,7 @@ export function clausesFromLlmExtraction(filename, extracted) {
     clauses.push({
       id,
       title: String(extracted.summary).slice(0, 64),
-      sourceDoc: filename,
+      sourceDoc: displaySource,
       section: 'Vision OCR',
       lineRange: 'L1-L1',
       verbatimQuote: String(extracted.summary),

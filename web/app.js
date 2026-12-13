@@ -709,9 +709,9 @@ function buildScenarioFlowGraph(res, cmp) {
   const clauseYMap = new Map();
   sortedTiers.forEach((tier, colIdx) => {
     const list = byTier.get(tier);
-    const totalH = list.length * 244;
+    const totalH = list.length * 286;
     const baseY = Math.max(82, 260 - totalH / 2);
-    if (tier === 0) tier0BottomY = baseY + list.length * 244;
+    if (tier === 0) tier0BottomY = baseY + list.length * 286 + 10;
 
     list.forEach((c, rowIdx) => {
       const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
@@ -719,7 +719,7 @@ function buildScenarioFlowGraph(res, cmp) {
       const isCausalClause = isBlocked && (winningIds.has(c.id) || overrideFromIds.has(c.id));
       const isPrimaryClause = winningIds.has(c.id) || ovSet.has(c.id) || rawClauses.length <= 4;
       const docTag = c.file_name || c.doc_title || "Policy";
-      const clauseY = baseY + rowIdx * 244;
+      const clauseY = baseY + rowIdx * 286;
       clauseYMap.set(c.id, clauseY);
       const subRows = [
         { key: "Source", value: `${(c.file_name || docTag).replace(".md", "")}:${c.line_ref}`, valClass: "v-muted" },
@@ -813,7 +813,7 @@ function buildScenarioFlowGraph(res, cmp) {
       x: startClauseX,
       y: tier0BottomY,
       headerIcon: NODE_ICONS.clause,
-      headerTitle: `+${hiddenClauseCount} Other Clauses`,
+      headerTitle: `+${hiddenClauseCount} Other Clause${hiddenClauseCount === 1 ? "" : "s"}`,
       badge: "CLUSTER",
       badgeClass: "nb-doc",
       rows: [
@@ -841,7 +841,7 @@ function buildScenarioFlowGraph(res, cmp) {
       label: "CLUSTER_SCOPE",
       color: WIRE_COLORS.TRIGGER,
       kind: "conflict",
-      reason: `Click +${hiddenClauseCount} Other Clauses card to view full list`,
+      reason: `Click +${hiddenClauseCount} Other Clause${hiddenClauseCount === 1 ? "" : "s"} card to view full list`,
     });
   }
 
@@ -2998,20 +2998,20 @@ function renderUploadedDocGraph(data) {
     y: 230,
     headerIcon: NODE_ICONS.trigger,
     headerTitle: fileName,
-    badge: `${clauses.length} RULES`,
+    badge: `${clauses.length} ${clauses.length === 1 ? "RULE" : "RULES"}`,
     badgeClass: "nb-allow",
     rows: rootRows,
     footerKey: "Store",
-    footerVal: data.cache_hit ? "SHA-256 Cache" : "Forge KVS",
+    footerVal: data.cache_hit ? "SHA-256 Cache" : "Forge KVS (Atlassian Cloud)",
     footerClass: "v-muted",
   });
 
   const condSet = new Set();
-  const baseY = Math.max(82, 260 - (shown.length * 244) / 2);
+  const baseY = Math.max(82, 260 - (shown.length * 286) / 2);
   shown.forEach((c, idx) => {
     const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
     const valCls = c.effect === "DENY" ? "v-red" : c.effect === "ALLOW" ? "v-green" : "v-amber";
-    const clauseY = baseY + idx * 244;
+    const clauseY = baseY + idx * 286;
     const subRows = [{ key: "Citation", value: `${c.file_name}:${c.line_ref}`, valClass: "v-muted" }];
     if ((c.actors || []).length > 0) {
       subRows.push({ key: "Actor", value: c.actors.slice(0, 2).join(", "), valClass: "v-green" });
@@ -3161,9 +3161,9 @@ function renderUploadedDocGraph(data) {
       floatTag: "Overflow",
       clusterCard: true,
       x: 410,
-      y: baseY + shown.length * 244,
+      y: baseY + shown.length * 286 + 10,
       headerIcon: NODE_ICONS.clause,
-      headerTitle: `+${overflowCount} Other Clauses`,
+      headerTitle: `+${overflowCount} Other Clause${overflowCount === 1 ? "" : "s"}`,
       badge: "CLUSTER",
       badgeClass: "nb-doc",
       rows: [
@@ -3239,7 +3239,7 @@ function renderUploadedDocGraph(data) {
   fv.classList.add("is-allow");
   fv.innerHTML = `<button class="fv-pill-btn" type="button" title="Open extracted clauses in Evidence">
     <span class="fv-pill-dot" aria-hidden="true"></span>
-    <span class="fv-pill-state">${esc(fileName)} · ${clauses.length} rules</span>
+    <span class="fv-pill-state">${esc(fileName)} · ${clauses.length} rule${clauses.length === 1 ? "" : "s"}</span>
     <span class="fv-pill-meta">${data.cache_hit ? "cached" : "compiled"}</span>
   </button>`;
   const pillBtn = fv.querySelector(".fv-pill-btn");

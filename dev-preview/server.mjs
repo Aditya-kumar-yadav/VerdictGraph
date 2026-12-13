@@ -21,6 +21,7 @@ import {
   normalizeOcrSpacing,
   normalizeUploadedClaim,
   passesOcrQualityGate,
+  resolveDisplaySourceName,
 } from '../forge_src/core/document_parser.mjs';
 import {
   SEED_CLAIMS,
@@ -403,19 +404,21 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
     throw err;
   }
 
+  const displayFile = resolveDisplaySourceName(filename, text, llmOut?.extracted);
   text = normalizeOcrSpacing(text);
 
   const norm = normalizeUploadedClaim({
-    filename,
+    filename: displayFile,
     text,
     geminiJson: llmOut?.extracted ?? null,
   });
 
   const existingIds = new Set(state.clauses.map((c) => c.id));
   extracted.clauses.forEach((c) => {
-    if (!existingIds.has(c.id)) {
-      existingIds.add(c.id);
-      state.clauses.push(c);
+    const fixedClause = c.sourceDoc === filename && displayFile !== filename ? { ...c, sourceDoc: displayFile } : c;
+    if (!existingIds.has(fixedClause.id)) {
+      existingIds.add(fixedClause.id);
+      state.clauses.push(fixedClause);
     }
   });
   const existingEdgeKeys = new Set(state.edges.map((e) => `${e.from}->${e.to}:${e.type}`));
@@ -427,7 +430,9 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
     }
   });
 
-  const uiClauses = extracted.clauses.map(mapClauseForUi);
+  const uiClauses = extracted.clauses
+    .map((c) => (c.sourceDoc === filename && displayFile !== filename ? { ...c, sourceDoc: displayFile } : c))
+    .map(mapClauseForUi);
   const focusClause = uiClauses[0];
   const ruleReqSet = new Set([...(focusClause?.requires ?? []), ...(focusClause?.unless_conds ?? [])]);
   const isPolicyText = /\b(?:shall(?:\s+not)?|must(?:\s+not)?|prohibit(?:ed)?|requires?|without|unless|missing|enable)\b/i.test(text);
@@ -436,18 +441,18 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
   );
   const result = {
     ok: true,
-    file: filename,
-    file_name: filename,
+    file: displayFile,
+    file_name: displayFile,
     provider: llmOut?.provider || (ocrUsed ? provider : provider !== 'deterministic-zero-key' ? provider : norm.mode),
     clause_count: uiClauses.length,
     cache_hit: false,
     preview_text: text || llmOut?.extracted?.summary || '',
     uploaded_doc: {
-      file: filename,
-      title: filename,
+      file: displayFile,
+      title: displayFile,
       clauses: uiClauses,
     },
-    uploaded_docs: [{ file: filename, clause_count: uiClauses.length }],
+    uploaded_docs: [{ file: displayFile, clause_count: uiClauses.length }],
     focus: {
       actor: focusClause?.actors?.[0] || norm.claim.actor,
       action: focusClause?.actions?.[0] || norm.claim.action,

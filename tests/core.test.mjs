@@ -516,3 +516,49 @@ test('Pillar 1 & 2 edge cases: OCR spacing/IDs, inactive DENY trigger, POL-4.4 o
   assert.equal(ghostCheck.verified, false);
   assert.match(ghostCheck.errors[0], /does not exist/);
 });
+
+test('UUID filename replacement (ACME-POL-4.0-REV3) and ExternalContractor + ExportCustomerPII scenario', () => {
+  const uuidDoc = `# ACME Partner Governance\nDocument ID: ACME-POL-4.0-REV3\n[POL-4.3] ExternalContractor shall not export customer PII under GDPR.`;
+  const parsedUuid = extractClausesDeterministic({
+    filename: '9f8d0702-fb88-4b4f-b3b0-a1b2c3d4e5f6.pdf',
+    text: uuidDoc,
+  });
+  assert.equal(parsedUuid.clauses[0].sourceDoc, 'ACME-POL-4.0-REV3');
+  assert.equal(parsedUuid.clauses[0].id, 'POL-4.3');
+  assert.equal(parsedUuid.clauses[0].actor, 'ExternalContractor');
+
+  // Scenario evaluation on SEED_CLAUSES for ExternalContractor + ExportCustomerPII:
+  // 1) RegionIsEU OFF -> baseline POL-4.1 ALLOW
+  const baseline = evaluateClaim(
+    { issueKey: 'EXT-0', actor: 'ExternalContractor', action: 'ExportCustomerPII', evidenceFlags: [] },
+    SEED_CLAUSES,
+    SEED_EDGES,
+  );
+  assert.equal(baseline.verdict, 'ALLOWED');
+  assert.equal(baseline.governingClause.id, 'POL-4.1');
+
+  // 2) RegionIsEU ON without WrittenCISOApproval / DPA_EXECUTED -> DENIED by missing safeguards on POL-4.4
+  const euDenied = evaluateClaim(
+    { issueKey: 'EXT-1', actor: 'ExternalContractor', action: 'ExportCustomerPII', evidenceFlags: ['RegionIsEU'] },
+    SEED_CLAUSES,
+    SEED_EDGES,
+  );
+  assert.equal(euDenied.verdict, 'DENIED');
+  assert.deepEqual(euDenied.missingControls, ['WrittenCISOApproval', 'DPA_EXECUTED']);
+  assert.equal(euDenied.overriddenClauseIds.includes('POL-4.3'), false);
+
+  // 3) Toggle WrittenCISOApproval + DPA_EXECUTED ON -> POL-4.4 overrides POL-4.3 -> ALLOWED!
+  const euAllowed = evaluateClaim(
+    {
+      issueKey: 'EXT-2',
+      actor: 'ExternalContractor',
+      action: 'ExportCustomerPII',
+      evidenceFlags: ['RegionIsEU', 'WrittenCISOApproval', 'DPA_EXECUTED'],
+    },
+    SEED_CLAUSES,
+    SEED_EDGES,
+  );
+  assert.equal(euAllowed.verdict, 'ALLOWED');
+  assert.equal(euAllowed.governingClause.id, 'POL-4.4');
+  assert.equal(euAllowed.overriddenClauseIds.includes('POL-4.3'), true);
+});
