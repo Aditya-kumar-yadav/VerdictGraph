@@ -183,3 +183,157 @@ test('llm_bridge supports Covexcode deepseek-v4-flash and Gemini with mocked fet
   });
   assert.match(syn.answer, /PRIV-HIPAA-9\.3/);
 });
+
+test('structured Markdown bullets, JSON pack, noise cleaner, and NDA consent exception parsers', () => {
+  const md = `# Corp Addendum
+## Data Privacy
+### [PRIV-EU-1] Block unconsented EU export
+- **Effect:** DENY
+- **Actors:** Contractor, Vendor
+- **Actions:** EXPORT_PII
+- **When:** RegionIsEU
+- **Unless:** ObtainingConsent
+- **Controls:** GDPR-Art44
+Contractors shall not export EU PII unless ObtainingConsent is satisfied.`;
+
+  const mdParsed = extractClausesDeterministic({ filename: 'EU_Addendum.md', text: md });
+  assert.equal(mdParsed.clauses.length, 1);
+  assert.equal(mdParsed.clauses[0].id, 'PRIV-EU-1');
+  assert.equal(mdParsed.clauses[0].effect, 'DENY');
+  assert.deepEqual(mdParsed.clauses[0].actors, ['Contractor', 'Vendor']);
+  assert.deepEqual(mdParsed.clauses[0].whenControls, ['RegionIsEU']);
+  assert.deepEqual(mdParsed.clauses[0].unlessControls, ['ObtainingConsent']);
+  assert.deepEqual(mdParsed.clauses[0].controls, ['GDPR-Art44']);
+
+  const jsonPack = JSON.stringify({
+    id: 'PACK-1',
+    clauses: [
+      {
+        id: 'JSN-1',
+        title: 'AI Ban Override',
+        effect: 'DENY',
+        actors: ['Vendor'],
+        actions: ['UseExternalLLM'],
+        overrides: [{ target: 'BASE-1', reason: 'Strict LLM block' }],
+        line_start: 4,
+        line_end: 8,
+      },
+    ],
+  });
+  const jsonParsed = extractClausesDeterministic({ filename: 'pack.json', text: jsonPack });
+  assert.equal(jsonParsed.clauses[0].id, 'JSN-1');
+  assert.equal(jsonParsed.clauses[0].lineRange, 'L4-L8');
+  assert.equal(jsonParsed.edges[0].type, 'OVERRIDES');
+  assert.equal(jsonParsed.edges[0].to, 'BASE-1');
+
+  const noisyNda = [
+    'Acme Confidential Header v1',
+    'Acme Confidential Header v1',
+    'Acme Confidential Header v1',
+    'Table of Contents ............ 4',
+    'CONFIDENTIAL INFORMATION',
+    'The Receiving Party shall not disclose Proprietary Specs without first obtaining written consent.',
+  ].join('\n');
+  const ndaParsed = extractClausesDeterministic({ filename: 'Mutual_NDA.txt', text: noisyNda });
+  assert.equal(ndaParsed.clauses.length, 1);
+  assert.equal(ndaParsed.clauses[0].effect, 'DENY');
+  assert.equal(ndaParsed.clauses[0].actor, 'ReceivingParty');
+  assert.equal(ndaParsed.clauses[0].unlessControls.includes('ObtainingConsent'), true);
+
+  const bracketedNda = '[NDA-77] Receiving Party shall not disclose Confidential Information without obtaining consent.';
+  const brParsed = extractClausesDeterministic({ filename: 'Mutual_NDA.pdf', text: bracketedNda });
+  assert.equal(brParsed.clauses[0].id, 'NDA-77');
+  assert.equal(brParsed.clauses[0].actor, 'ReceivingParty');
+  assert.equal(brParsed.clauses[0].action, 'DiscloseConfidentialInformation');
+  assert.equal(brParsed.clauses[0].unlessControls.includes('ObtainingConsent'), true);
+
+  // Garbage / empty input must return zero clauses (no fabricated fallback)
+  const emptyRes = extractClausesDeterministic({ filename: 'noise.txt', text: '12345\n....\n' });
+  assert.equal(emptyRes.clauses.length, 0);
+});
+
+test('multi-hop evaluation: TRIGGERED_BY, UNLESS lifting, unconditional DENY, and conflict check', () => {
+  const customClauses = [
+    {
+      id: 'NDA-1',
+      title: 'Disclosure Prohibition',
+      sourceDoc: 'NDA.pdf',
+      section: '2.1',
+      lineRange: 'L4-L6',
+      verbatimQuote: 'ReceivingParty shall not disclose secrets without obtaining consent.',
+      actor: 'ReceivingParty',
+      actors: ['ReceivingParty'],
+      action: 'DiscloseSecrets',
+      actions: ['DiscloseSecrets'],
+      effect: 'DENY',
+      priority: 60,
+      requiredControls: [],
+      whenControls: ['ConfidentialMarked'],
+      unlessControls: ['ObtainingConsent'],
+      controls: ['NDA-S2'],
+      ownerName: 'Legal',
+      ownerTeam: 'Legal',
+    },
+    {
+      id: 'BAN-1',
+      title: 'Absolute Credential Storage Ban',
+      sourceDoc: 'Sec.md',
+      section: '1.1',
+      lineRange: 'L1-L2',
+      verbatimQuote: 'Vendors shall never store plaintext passwords.',
+      actor: 'Vendor',
+      actors: ['Vendor'],
+      action: 'StorePasswords',
+      actions: ['StorePasswords'],
+      effect: 'DENY',
+      priority: 90,
+      requiredControls: [],
+      whenControls: [],
+      unlessControls: [],
+      ownerName: 'Sec',
+      ownerTeam: 'Sec',
+    },
+  ];
+
+  // Unmet trigger -> NO_MATCH (does not prematurely block)
+  const unmet = evaluateClaim(
+    { issueKey: 'T-1', actor: 'ReceivingParty', action: 'DiscloseSecrets', evidenceFlags: [] },
+    customClauses,
+    [],
+  );
+  assert.equal(unmet.verdict, 'NO_MATCH');
+  assert.equal(unmet.inactiveClauses.length, 1);
+
+  // Trigger active without UNLESS -> DENIED with missing ObtainingConsent
+  const blocked = evaluateClaim(
+    { issueKey: 'T-2', actor: 'ReceivingParty', action: 'DiscloseSecrets', evidenceFlags: ['ConfidentialMarked'] },
+    customClauses,
+    [],
+  );
+  assert.equal(blocked.verdict, 'DENIED');
+  assert.deepEqual(blocked.missingControls, ['ObtainingConsent']);
+
+  // Trigger active + ObtainingConsent active -> DENY lifted -> ALLOWED
+  const lifted = evaluateClaim(
+    {
+      issueKey: 'T-3',
+      actor: 'ReceivingParty',
+      action: 'DiscloseSecrets',
+      evidenceFlags: ['ConfidentialMarked', 'ObtainingConsent'],
+    },
+    customClauses,
+    [],
+  );
+  assert.equal(lifted.verdict, 'ALLOWED');
+  assert.equal(lifted.liftedClauses.length, 1);
+  assert.equal(lifted.liftedClauses[0].id, 'NDA-1');
+
+  // Unconditional DENY (no requiredControls and no unlessControls) remains DENIED
+  const hardBan = evaluateClaim(
+    { issueKey: 'T-4', actor: 'Vendor', action: 'StorePasswords', evidenceFlags: ['CISO_SIGNOFF'] },
+    customClauses,
+    [],
+  );
+  assert.equal(hardBan.verdict, 'DENIED');
+  assert.deepEqual(hardBan.missingControls, []);
+});
