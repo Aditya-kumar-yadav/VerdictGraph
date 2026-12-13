@@ -3082,11 +3082,11 @@ function renderUploadedDocGraph(data) {
   });
 
   const condSet = new Set();
-  const baseY = Math.max(82, 260 - (shown.length * 286) / 2);
+  const baseY = Math.max(82, 260 - (shown.length * 304) / 2);
   shown.forEach((c, idx) => {
     const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
     const valCls = c.effect === "DENY" ? "v-red" : c.effect === "ALLOW" ? "v-green" : "v-amber";
-    const clauseY = baseY + idx * 286;
+    const clauseY = baseY + idx * 304;
     const subRows = [{ key: "Citation", value: `${c.file_name}:${c.line_ref}`, valClass: "v-muted" }];
     if ((c.actors || []).length > 0) {
       subRows.push({ key: "Actor", value: c.actors.slice(0, 2).join(", "), valClass: "v-green" });
@@ -3267,7 +3267,7 @@ function renderUploadedDocGraph(data) {
       floatTag: "Overflow",
       clusterCard: true,
       x: 410,
-      y: baseY + shown.length * 286 + 10,
+      y: baseY + shown.length * 304 + 14,
       headerIcon: NODE_ICONS.clause,
       headerTitle: `+${overflowCount} Other Clause${overflowCount === 1 ? "" : "s"}`,
       badge: "CLUSTER",
