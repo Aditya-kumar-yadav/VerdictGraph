@@ -41,10 +41,19 @@ export async function extractStructuredWithLlm({
   if (!cfg || !fetchFn) return null;
 
   const prompt =
-    'Read the entire document/image carefully and extract real compliance rules & claim fields as strict JSON with keys: ' +
-    'claimId (string), summary (string), amount (string or null), crossBorder (boolean), phiPresent (boolean), ' +
-    'actors (string[]), actions (string[]), requires (string[]), unless (string[]), overrides (string[]), missingControls (string[]), ' +
-    'and clauses (array of { id, title, effect: "ALLOW"|"DENY"|"REQUIRE", verbatimQuote, actors, actions, requires, overrides }). ' +
+    'You are extracting legal/policy/claim clauses from a document or image.\n' +
+    'Return ONLY valid JSON matching this schema:\n' +
+    '{"verbatim_text": "full clean text preserving headings and paragraphs", ' +
+    '"claimId": "string or null", "summary": "string", "amount": "string or null", ' +
+    '"crossBorder": false, "phiPresent": false, "missingControls": ["ControlTag"], ' +
+    '"clauses": [{"id": "CLAUSE-1", "title": "immediate section heading", ' +
+    '"effect": "ALLOW|DENY|REQUIRE", "actors": ["PascalCaseActor"], ' +
+    '"actions": ["PascalCaseAction"], "requires": ["ConditionTag"], ' +
+    '"unless": ["ExceptionTag"], "overrides": ["TargetClauseId"], ' +
+    '"verbatim_quote": "exact quote of the clause", "section": "immediate heading directly above this clause", ' +
+    '"line_start": 1, "line_end": 1}]}\n' +
+    'Rules: Do NOT turn standalone section titles into clauses. ' +
+    'If a prohibition says "without obtaining consent", add "ObtainingConsent" to "unless". ' +
     'Never invent rules not present in the document.';
 
   try {
@@ -71,7 +80,7 @@ export async function extractStructuredWithLlm({
           response_format: { type: 'json_object' },
           temperature: 0.1,
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
       });
       if (!res.ok) return null;
       const data = await res.json();
@@ -94,7 +103,7 @@ export async function extractStructuredWithLlm({
           contents: [{ parts }],
           generationConfig: { responseMimeType: 'application/json' },
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
       });
       if (!res.ok) return null;
       const data = await res.json();
@@ -153,7 +162,7 @@ export async function synthesizeGroundedAnswer({
           ],
           temperature: 0.1,
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
       });
       if (!res.ok) return null;
       const data = await res.json();
@@ -176,7 +185,7 @@ export async function synthesizeGroundedAnswer({
             },
           ],
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
       });
       if (!res.ok) return null;
       const data = await res.json();

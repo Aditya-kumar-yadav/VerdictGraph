@@ -1,8 +1,13 @@
 import http from 'node:http';
+import { execFile } from 'node:child_process';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+
+const execFileAsync = promisify(execFile);
 import {
   extractStructuredWithLlm,
   synthesizeGroundedAnswer,
@@ -56,21 +61,57 @@ const state = {
   ocrCache: new Map(),
 };
 
-async function extractImageOcrText(buffer, sha) {
+async function extractWindowsOcr(buffer, filename = 'img.png') {
+  if (process.platform !== 'win32') return '';
+  const ext = path.extname(filename) || '.png';
+  const tmpPath = path.join(os.tmpdir(), `vg_ocr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`);
+  try {
+    await fs.writeFile(tmpPath, buffer);
+    const safePath = tmpPath.replace(/'/g, "''");
+    const psScript = [
+      'Add-Type -AssemblyName System.Runtime.WindowsRuntime;',
+      '$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime];',
+      '$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime];',
+      '$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType=WindowsRuntime];',
+      "function Await($t, $r) { $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetParameters().Count -eq 1 })[0].MakeGenericMethod($r); $tk = $m.Invoke($null, @($t)); $tk.Wait(); return $tk.Result };",
+      `$f = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('${safePath}')) ([Windows.Storage.StorageFile]);`,
+      '$s = Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]);',
+      '$d = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder]);',
+      '$b = Await ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]);',
+      '$e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages();',
+      'if ($null -eq $e) { exit 0 };',
+      '$r = Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult]);',
+      '$r.Lines | ForEach-Object { $_.Text }',
+    ].join(' ');
+    const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-Command', psScript], {
+      timeout: 12000,
+    });
+    return String(stdout || '').trim();
+  } catch {
+    return '';
+  } finally {
+    await fs.unlink(tmpPath).catch(() => {});
+  }
+}
+
+async function extractImageOcrText(buffer, sha, filename = 'img.png') {
   if (sha && state.ocrCache.has(sha)) {
     return state.ocrCache.get(sha);
   }
-  try {
-    const { createWorker } = await import('tesseract.js');
-    const worker = await createWorker('eng');
-    const res = await worker.recognize(buffer);
-    await worker.terminate();
-    const cleaned = String(res?.data?.text || '').replace(/\r\n/g, '\n').trim();
-    if (sha && cleaned) state.ocrCache.set(sha, cleaned);
-    return cleaned;
-  } catch {
-    return '';
+  let cleaned = await extractWindowsOcr(buffer, filename);
+  if (!cleaned) {
+    try {
+      const { createWorker } = await import('tesseract.js');
+      const worker = await createWorker('eng');
+      const res = await worker.recognize(buffer);
+      await worker.terminate();
+      cleaned = String(res?.data?.text || '').replace(/\r\n/g, '\n').trim();
+    } catch {
+      cleaned = '';
+    }
   }
+  if (sha && cleaned) state.ocrCache.set(sha, cleaned);
+  return cleaned;
 }
 
 function parseMultipartFiles(rawBuf, contentType = '') {
@@ -150,10 +191,13 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
     env: process.env,
   });
 
-  // 2. For images, run real local Tesseract OCR on the actual pixels if Vision LLM didn't return text/clauses
-  if (!text && base64Image && (!llmOut?.extracted || !(llmOut.extracted.clauses?.length || llmOut.extracted.summary))) {
-    text = await extractImageOcrText(buffer, sha);
+  // 2. For images, run real Windows.Media.Ocr / Tesseract OCR if Vision LLM didn't return text/clauses
+  if (!text && base64Image && (!llmOut?.extracted || !(llmOut.extracted.clauses?.length || llmOut.extracted.verbatim_text || llmOut.extracted.summary))) {
+    text = await extractImageOcrText(buffer, sha, filename);
     ocrUsed = Boolean(text);
+  }
+  if (!text && llmOut?.extracted?.verbatim_text) {
+    text = String(llmOut.extracted.verbatim_text);
   }
 
   // 3. Build real clauses from Vision JSON or extracted OCR/PDF text (ZERO fake fallback!)
@@ -523,8 +567,8 @@ const server = http.createServer(async (req, res) => {
           text = await extractPdfText(f.buffer);
           engine = 'pdfjs-dist';
         } else if (/\.(png|jpe?g|webp)$/i.test(f.filename)) {
-          text = await extractImageOcrText(f.buffer, sha);
-          engine = 'tesseract-ocr';
+          text = await extractImageOcrText(f.buffer, sha, f.filename);
+          engine = 'windows-ocr';
         } else {
           text = f.buffer.toString('utf8');
         }

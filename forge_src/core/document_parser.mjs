@@ -170,17 +170,22 @@ export function clausesFromLlmExtraction(filename, extracted) {
       const effRaw = String(item.effect || 'REQUIRE').toUpperCase();
       const effect = effRaw === 'ALLOW' || effRaw === 'DENY' ? effRaw : 'REQUIRE';
       const reqs = Array.isArray(item.requires) ? item.requires.filter(Boolean) : [];
+      const lineRange =
+        item.line_start && item.line_end
+          ? `L${item.line_start}-L${item.line_end}`
+          : String(item.lineRange || `L${idx + 1}-L${idx + 1}`);
       clauses.push({
         id,
         title: String(item.title || quote.slice(0, 64)),
         sourceDoc: filename,
         section: String(item.section || 'Vision OCR'),
-        lineRange: String(item.lineRange || `L${idx + 1}-L${idx + 1}`),
+        lineRange,
         verbatimQuote: quote,
         actor: Array.isArray(item.actors) && item.actors[0] ? String(item.actors[0]) : 'VerifiedProvider',
         action: Array.isArray(item.actions) && item.actions[0] ? String(item.actions[0]) : 'SETTLE_CLAIM',
         effect,
         requiredControls: reqs,
+        unlessControls: Array.isArray(item.unless) ? item.unless.filter(Boolean) : [],
         ownerName: 'Vision OCR Extracted',
         ownerTeam: 'Uploaded Evidence',
       });
