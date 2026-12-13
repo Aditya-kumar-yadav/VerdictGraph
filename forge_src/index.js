@@ -487,26 +487,46 @@ resolver.define('extractClaimWithGemini', async (req) => {
     // Ignore cache miss outside Forge
   }
 
-  const llmOut = await extractStructuredWithLlm({
-    filename,
-    textFallback,
-    base64Image,
-    mimeType,
-    apiKey: activeKey,
-    env: process.env,
-    fetchFn: api.fetch,
-  });
+  let llmOut = null;
+  let parsedPolicy = { clauses: [], edges: [] };
+  const isImage = Boolean(base64Image) || /\.(png|jpe?g|webp)$/i.test(filename);
 
-  const normalized = normalizeUploadedClaim({
-    filename,
-    text: textFallback,
-    geminiJson: llmOut?.extracted ?? null,
-  });
-  if (llmOut?.provider) normalized.mode = llmOut.provider;
-  let parsedPolicy = clausesFromLlmExtraction(filename, llmOut?.extracted);
+  if (isImage && base64Image) {
+    llmOut = await extractStructuredWithLlm({
+      filename,
+      textFallback,
+      base64Image,
+      mimeType,
+      apiKey: activeKey,
+      env: process.env,
+      fetchFn: api.fetch,
+    });
+    parsedPolicy = clausesFromLlmExtraction(filename, llmOut?.extracted);
+  }
+
   if (parsedPolicy.clauses.length === 0 && String(textFallback || '').trim()) {
     parsedPolicy = extractClausesDeterministic({ filename, text: textFallback });
   }
+
+  if (parsedPolicy.clauses.length === 0 && !isImage && String(textFallback || '').trim()) {
+    llmOut = await extractStructuredWithLlm({
+      filename,
+      textFallback,
+      base64Image: null,
+      mimeType: 'text/plain',
+      apiKey: activeKey,
+      env: process.env,
+      fetchFn: api.fetch,
+    });
+    parsedPolicy = clausesFromLlmExtraction(filename, llmOut?.extracted);
+  }
+
+  const normalized = normalizeUploadedClaim({
+    filename,
+    text: textFallback || String(llmOut?.extracted?.verbatim_text || ''),
+    geminiJson: llmOut?.extracted ?? null,
+  });
+  if (llmOut?.provider) normalized.mode = llmOut.provider;
 
   if (parsedPolicy.clauses.length === 0) {
     return {
@@ -517,8 +537,21 @@ resolver.define('extractClaimWithGemini', async (req) => {
 
   const state = await loadState();
   state.claims.unshift(normalized.claim);
-  state.clauses.push(...parsedPolicy.clauses);
-  state.edges.push(...parsedPolicy.edges);
+  const existingIds = new Set(state.clauses.map((c) => c.id));
+  parsedPolicy.clauses.forEach((c) => {
+    if (!existingIds.has(c.id)) {
+      existingIds.add(c.id);
+      state.clauses.push(c);
+    }
+  });
+  const existingEdgeKeys = new Set(state.edges.map((e) => `${e.from}->${e.to}:${e.type}`));
+  parsedPolicy.edges.forEach((e) => {
+    const k = `${e.from}->${e.to}:${e.type}`;
+    if (!existingEdgeKeys.has(k)) {
+      existingEdgeKeys.add(k);
+      state.edges.push(e);
+    }
+  });
   await persistState({ claims: state.claims, clauses: state.clauses, edges: state.edges });
 
   const result = {

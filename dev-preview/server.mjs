@@ -59,6 +59,7 @@ const state = {
   edges: structuredClone(SEED_EDGES),
   uploadCache: new Map(),
   ocrCache: new Map(),
+  pdfCache: new Map(),
 };
 
 async function extractWindowsOcr(buffer, filename = 'img.png') {
@@ -139,21 +140,115 @@ function parseMultipartFiles(rawBuf, contentType = '') {
   return parts;
 }
 
-async function extractPdfText(buffer) {
+async function renderPdfPagePngWindows(buffer, pageIndex0 = 0) {
+  if (process.platform !== 'win32') return null;
+  const tag = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const tmpPdf = path.join(os.tmpdir(), `vg_pdf_${tag}.pdf`);
+  const tmpPng = path.join(os.tmpdir(), `vg_pdf_${tag}_p${pageIndex0}.png`);
+  try {
+    await fs.writeFile(tmpPdf, buffer);
+    const safePdf = tmpPdf.replace(/'/g, "''");
+    const safePng = tmpPng.replace(/'/g, "''");
+    const psScript = [
+      'Add-Type -AssemblyName System.Runtime.WindowsRuntime;',
+      '$null = [Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType=WindowsRuntime];',
+      '$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime];',
+      '$null = [Windows.Storage.CreationCollisionOption, Windows.Storage, ContentType=WindowsRuntime];',
+      '$null = [Windows.Storage.FileAccessMode, Windows.Storage, ContentType=WindowsRuntime];',
+      "function Await($t, $r) { $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetParameters().Count -eq 1 })[0].MakeGenericMethod($r); $tk = $m.Invoke($null, @($t)); $tk.Wait(); return $tk.Result };",
+      "function AwaitAct($a) { $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and -not $_.IsGenericMethod -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' })[0]; $tk = $m.Invoke($null, @($a)); $tk.Wait() };",
+      `$f = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('${safePdf}')) ([Windows.Storage.StorageFile]);`,
+      '$pdf = Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($f)) ([Windows.Data.Pdf.PdfDocument]);',
+      `if (${pageIndex0} -ge $pdf.PageCount) { exit 0 };`,
+      `$pg = $pdf.GetPage(${pageIndex0});`,
+      `$dir = Split-Path -Parent '${safePng}'; $name = Split-Path -Leaf '${safePng}';`,
+      '$folder = Await ([Windows.Storage.StorageFolder]::GetFolderFromPathAsync($dir)) ([Windows.Storage.StorageFolder]);',
+      '$outFile = Await ($folder.CreateFileAsync($name, [Windows.Storage.CreationCollisionOption]::ReplaceExisting)) ([Windows.Storage.StorageFile]);',
+      '$stream = Await ($outFile.OpenAsync([Windows.Storage.FileAccessMode]::ReadWrite)) ([Windows.Storage.Streams.IRandomAccessStream]);',
+      '$opts = New-Object Windows.Data.Pdf.PdfPageRenderOptions;',
+      '$opts.DestinationWidth = [uint32]($pg.Size.Width * 2);',
+      'AwaitAct ($pg.RenderToStreamAsync($stream, $opts));',
+      '$stream.Dispose(); $pg.Dispose(); [Environment]::Exit(0)',
+    ].join(' ');
+    await execFileAsync('powershell', ['-NoProfile', '-Command', psScript], { timeout: 15000 });
+    return await fs.readFile(tmpPng);
+  } catch {
+    return null;
+  } finally {
+    await fs.unlink(tmpPdf).catch(() => {});
+    await fs.unlink(tmpPng).catch(() => {});
+  }
+}
+
+async function extractPdfTextWithLayout(buffer, { allowOcr = true, filename = 'document.pdf', sha = '', byoKey = '' } = {}) {
+  const cacheKey = sha ? `${sha}:${allowOcr ? 'ocr' : 'dig'}` : '';
+  if (cacheKey && state.pdfCache.has(cacheKey)) {
+    return { ...state.pdfCache.get(cacheKey), cached: true };
+  }
   try {
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
     const doc = await pdfjs.getDocument({ data: new Uint8Array(buffer), verbosity: 0 }).promise;
-    const pages = [];
     const maxPages = Math.min(doc.numPages, 25);
+    const pages = [];
+    let ocrUsed = false;
+
     for (let i = 1; i <= maxPages; i++) {
       const page = await doc.getPage(i);
       const tc = await page.getTextContent();
-      const text = tc.items.map((it) => it.str).join(' ').replace(/\s+/g, ' ').trim();
-      if (text) pages.push(text);
+      const linesByY = new Map();
+      for (const it of tc.items) {
+        const str = String(it.str || '');
+        if (!str.trim()) continue;
+        const x = Number(it.transform?.[4] ?? 0);
+        const y = Math.round(Number(it.transform?.[5] ?? 0) / 4) * 4;
+        const row = linesByY.get(y) ?? [];
+        row.push({ x, str });
+        linesByY.set(y, row);
+      }
+      const sortedYs = Array.from(linesByY.keys()).sort((a, b) => b - a);
+      const pageLines = sortedYs.map((y) =>
+        linesByY
+          .get(y)
+          .sort((a, b) => a.x - b.x)
+          .map((cell) => cell.str.trim())
+          .filter(Boolean)
+          .join(' '),
+      );
+      let txt = pageLines.join('\n').trim();
+
+      if (txt.length < 25 && allowOcr) {
+        const pngBuf = await renderPdfPagePngWindows(buffer, i - 1);
+        if (pngBuf && pngBuf.length > 0) {
+          let scannedText = '';
+          if (byoKey) {
+            const vOut = await extractStructuredWithLlm({
+              filename: `${path.parse(filename).name}_p${i}.png`,
+              textFallback: '',
+              base64Image: pngBuf.toString('base64'),
+              mimeType: 'image/png',
+              apiKey: String(byoKey),
+              env: process.env,
+            });
+            scannedText = String(vOut?.extracted?.verbatim_text || vOut?.extracted?.summary || '').trim();
+          }
+          if (!scannedText) {
+            scannedText = await extractImageOcrText(pngBuf, sha ? `${sha}_p${i}` : '', `${filename}_p${i}.png`);
+          }
+          if (scannedText) {
+            txt = scannedText;
+            ocrUsed = true;
+          }
+        }
+      }
+      if (txt) pages.push(txt);
     }
-    return pages.join('\n\n');
+
+    const combined = pages.join('\n\n');
+    const out = { text: combined, pageCount: pages.length, ocrUsed, engine: ocrUsed ? 'windows-pdf-ocr' : 'pdfjs-layout', cached: false };
+    if (cacheKey && combined) state.pdfCache.set(cacheKey, out);
+    return out;
   } catch {
-    return '';
+    return { text: '', pageCount: 0, ocrUsed: false, engine: 'pdfjs-layout', cached: false };
   }
 }
 
@@ -166,44 +261,78 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
 
   let text = textOverride || '';
   const lowerName = filename.toLowerCase();
+  const isImage = /\.(png|jpe?g|webp)$/i.test(lowerName);
   let base64Image = null;
   let mimeType = 'image/png';
   let ocrUsed = false;
+  let provider = 'deterministic-zero-key';
+  let llmOut = null;
 
   if (!text && buffer) {
     if (lowerName.endsWith('.pdf')) {
-      text = await extractPdfText(buffer);
-    } else if (/\.(png|jpe?g|webp)$/i.test(lowerName)) {
+      const pdfRes = await extractPdfTextWithLayout(buffer, {
+        allowOcr: true,
+        filename,
+        sha,
+        byoKey: String(byoKey || ''),
+      });
+      text = pdfRes.text;
+      ocrUsed = pdfRes.ocrUsed;
+      provider = pdfRes.engine;
+    } else if (isImage) {
       base64Image = buffer.toString('base64');
-      mimeType = lowerName.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      mimeType = lowerName.endsWith('.png') ? 'image/png' : lowerName.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
     } else {
       text = buffer.toString('utf8');
     }
   }
 
-  // 1. Try real Vision / LLM API first if key is configured
-  const llmOut = await extractStructuredWithLlm({
-    filename,
-    textFallback: text,
-    base64Image,
-    mimeType,
-    apiKey: String(byoKey || ''),
-    env: process.env,
-  });
+  let extracted = { clauses: [], edges: [] };
 
-  // 2. For images, run real Windows.Media.Ocr / Tesseract OCR if Vision LLM didn't return text/clauses
-  if (!text && base64Image && (!llmOut?.extracted || !(llmOut.extracted.clauses?.length || llmOut.extracted.verbatim_text || llmOut.extracted.summary))) {
-    text = await extractImageOcrText(buffer, sha, filename);
-    ocrUsed = Boolean(text);
-  }
-  if (!text && llmOut?.extracted?.verbatim_text) {
-    text = String(llmOut.extracted.verbatim_text);
-  }
-
-  // 3. Build real clauses from Vision JSON or extracted OCR/PDF text (ZERO fake fallback!)
-  let extracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
-  if (extracted.clauses.length === 0 && text.trim()) {
-    extracted = extractClausesDeterministic({ filename, text });
+  if (isImage && base64Image) {
+    // Images: try Vision LLM structured extraction if configured, otherwise real Windows OCR / Tesseract
+    llmOut = await extractStructuredWithLlm({
+      filename,
+      textFallback: '',
+      base64Image,
+      mimeType,
+      apiKey: String(byoKey || ''),
+      env: process.env,
+    });
+    extracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
+    if (!text && llmOut?.extracted?.verbatim_text) {
+      text = String(llmOut.extracted.verbatim_text);
+    }
+    if (extracted.clauses.length === 0) {
+      if (!text) {
+        text = await extractImageOcrText(buffer, sha, filename);
+        ocrUsed = Boolean(text);
+        if (ocrUsed) provider = process.platform === 'win32' ? 'windows-ocr' : 'tesseract-ocr';
+      }
+      if (text.trim()) {
+        extracted = extractClausesDeterministic({ filename, text });
+      }
+    } else if (llmOut?.provider) {
+      provider = llmOut.provider;
+    }
+  } else {
+    // PDF / Markdown / JSON / TXT: run full deterministic parser first (L1-Ln preserved)
+    if (text.trim()) {
+      extracted = extractClausesDeterministic({ filename, text });
+    }
+    // Only call LLM fallback when deterministic extraction found 0 clauses on unstructured prose
+    if (extracted.clauses.length === 0 && text.trim()) {
+      llmOut = await extractStructuredWithLlm({
+        filename,
+        textFallback: text,
+        base64Image: null,
+        mimeType: 'text/plain',
+        apiKey: String(byoKey || ''),
+        env: process.env,
+      });
+      extracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
+      if (llmOut?.provider && extracted.clauses.length > 0) provider = llmOut.provider;
+    }
   }
 
   if (extracted.clauses.length === 0) {
@@ -227,7 +356,14 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
       state.clauses.push(c);
     }
   });
-  state.edges.push(...extracted.edges);
+  const existingEdgeKeys = new Set(state.edges.map((e) => `${e.from}->${e.to}:${e.type}`));
+  extracted.edges.forEach((e) => {
+    const k = `${e.from}->${e.to}:${e.type}`;
+    if (!existingEdgeKeys.has(k)) {
+      existingEdgeKeys.add(k);
+      state.edges.push(e);
+    }
+  });
 
   const uiClauses = extracted.clauses.map(mapClauseForUi);
   const focusClause = uiClauses[0];
@@ -235,7 +371,7 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
     ok: true,
     file: filename,
     file_name: filename,
-    provider: llmOut?.provider || (ocrUsed ? 'tesseract-ocr' : norm.mode),
+    provider: llmOut?.provider || (ocrUsed ? provider : provider !== 'deterministic-zero-key' ? provider : norm.mode),
     clause_count: uiClauses.length,
     cache_hit: false,
     preview_text: text || llmOut?.extracted?.summary || '',
@@ -277,6 +413,10 @@ async function readBody(req) {
 }
 
 function mapClauseForUi(c) {
+  const actors = Array.isArray(c.actors) && c.actors.length ? c.actors : [c.actor].filter(Boolean);
+  const actions = Array.isArray(c.actions) && c.actions.length ? c.actions : [c.action].filter(Boolean);
+  const when = c.whenControls ?? [];
+  const unlessConds = c.unlessControls ?? [];
   return {
     id: c.id,
     title: c.title,
@@ -285,15 +425,17 @@ function mapClauseForUi(c) {
     line_ref: c.lineRange,
     text: c.verbatimQuote,
     effect: c.effect,
-    actors: [c.actor],
-    actions: [c.action],
+    actors,
+    actions,
     requires: c.requiredControls ?? [],
-    when: [],
-    unless_conds: [],
+    when,
+    triggered_by: when,
+    unless_conds: unlessConds,
+    exempts: c.exempts ?? [],
     overrides: state.edges
       .filter((e) => e.from === c.id && e.type === 'OVERRIDES')
       .map((e) => ({ target_id: e.to, reason: e.label })),
-    controls: (c.requiredControls ?? []).slice(0, 2),
+    controls: c.controls?.length ? c.controls : (c.requiredControls ?? []).slice(0, 2),
   };
 }
 
@@ -326,10 +468,21 @@ function buildGraphPayload() {
       file_name: c.sourceDoc,
       line_ref: c.lineRange,
     });
-    edges.push({ source: c.id, target: c.actor, type: 'APPLIES_TO' });
-    edges.push({ source: c.id, target: c.action, type: 'GOVERNS' });
+    const actors = Array.isArray(c.actors) && c.actors.length ? c.actors : [c.actor].filter(Boolean);
+    const actions = Array.isArray(c.actions) && c.actions.length ? c.actions : [c.action].filter(Boolean);
+    actors.forEach((a) => edges.push({ source: c.id, target: a, type: 'APPLIES_TO' }));
+    actions.forEach((act) => edges.push({ source: c.id, target: act, type: 'GOVERNS' }));
     (c.requiredControls ?? []).forEach((ctrl) => {
       edges.push({ source: c.id, target: ctrl, type: 'REQUIRES' });
+    });
+    (c.whenControls ?? []).forEach((w) => {
+      edges.push({ source: c.id, target: w, type: 'TRIGGERED_BY' });
+    });
+    (c.unlessControls ?? []).forEach((u) => {
+      edges.push({ source: c.id, target: u, type: 'UNLESS' });
+    });
+    (c.controls ?? []).forEach((ctrl) => {
+      edges.push({ source: c.id, target: ctrl, type: 'SATISFIES' });
     });
   });
 
@@ -345,10 +498,17 @@ function buildGraphPayload() {
       clauses: state.clauses.length,
     },
     facets: {
-      actors: Array.from(new Set(state.clauses.map((c) => c.actor))),
-      actions: Array.from(new Set(state.clauses.map((c) => c.action))),
+      actors: Array.from(new Set(state.clauses.flatMap((c) => (c.actors?.length ? c.actors : [c.actor])).filter(Boolean))),
+      actions: Array.from(new Set(state.clauses.flatMap((c) => (c.actions?.length ? c.actions : [c.action])).filter(Boolean))),
       conditions: Array.from(
-        new Set([...WHATIF_CONTROLS, ...state.clauses.flatMap((c) => c.requiredControls ?? [])]),
+        new Set([
+          ...WHATIF_CONTROLS,
+          ...state.clauses.flatMap((c) => [
+            ...(c.requiredControls ?? []),
+            ...(c.whenControls ?? []),
+            ...(c.unlessControls ?? []),
+          ]),
+        ]),
       ),
     },
     owners: TEAMWORK_OWNER_MAP,
@@ -368,27 +528,35 @@ function mapEvaluationForUi(actor, action, conditions) {
     evidenceFlags: conditions,
   };
   const ev = evaluateClaim(claim, state.clauses, state.edges);
-  const matching = state.clauses.filter(
-    (c) => (c.actor === actor || c.actor === '*') && (c.action === action || c.action === '*'),
-  );
+  const matching = state.clauses.filter((c) => {
+    const acts = c.actors?.length ? c.actors : [c.actor];
+    const actions = c.actions?.length ? c.actions : [c.action];
+    return (acts.includes(actor) || acts.includes('*')) && (actions.includes(action) || actions.includes('*'));
+  });
+  const liftedUi = (ev.liftedClauses ?? []).map(mapClauseForUi);
+  const winningUi = (ev.winningClauses?.length ? ev.winningClauses : ev.governingClause ? [ev.governingClause] : []).map(mapClauseForUi);
   return {
     verdict: ev.verdict,
     actor,
     action,
     conditions,
     latency_ms: ev.latencyMs,
-    winning_clauses: ev.governingClause ? [mapClauseForUi(ev.governingClause)] : [],
+    winning_clauses: winningUi,
     active_clauses: (ev.tieredClauses?.length ? ev.tieredClauses : matching).map(mapClauseForUi),
+    lifted_clauses: liftedUi,
+    lifted_clause_ids: liftedUi.map((c) => c.id),
+    blind_spots: ev.blindSpots ?? [],
+    cycles: ev.cycles ?? [],
     override_chain: ev.overrideChain
       .filter((h) => h.relation === 'OVERRIDES')
-      .map((h) => ({ from: h.fromId, to: h.toId, from_ref: h.sourceRef })),
+      .map((h) => ({ from: h.fromId, to: h.toId, reason: h.reason || '', from_ref: h.sourceRef, to_ref: h.targetRef || '' })),
     missing_conditions: ev.missingControls,
-    lifted_clause_ids: [],
     cypher: `// VerdictGraph Deterministic Multi-Hop Trace\nCLAIM "${claim.issueKey}" (${actor} -> ${action})\nGOVERNS -> OVERRIDES*0..6 -> "${ev.governingClause?.id ?? 'NONE'}"\nVERDICT: ${ev.verdict} (${ev.confidenceScore}%)`,
     summary:
-      ev.verdict === 'ALLOWED'
+      ev.summary ||
+      (ev.verdict === 'ALLOWED'
         ? `${claim.issueKey} permitted (${ev.confidenceScore}%) under ${ev.governingClause?.id ?? 'policy'}.`
-        : `${claim.issueKey} blocked (${ev.confidenceScore}%): missing ${ev.missingControls.join(', ')}.`,
+        : `${claim.issueKey} blocked (${ev.confidenceScore}%): missing ${ev.missingControls.join(', ')}.`),
   };
 }
 
@@ -455,18 +623,28 @@ const server = http.createServer(async (req, res) => {
           id_b: c.clauseB,
           clause_a: c.clauseA,
           clause_b: c.clauseB,
-          actor: 'VerifiedProvider',
-          action: 'SETTLE_CLAIM',
-          effect_a: 'ALLOW',
-          effect_b: 'DENY',
-          triggers_a: [],
-          triggers_b: [],
+          actor: c.actor,
+          action: c.action,
+          effect_a: c.effectA,
+          effect_b: c.effectB,
+          doc_a: c.docA,
+          file_a: c.fileA,
+          line_a: c.lineA,
+          quote_a: c.quoteA,
+          doc_b: c.docB,
+          file_b: c.fileB,
+          line_b: c.lineB,
+          quote_b: c.quoteB,
+          triggers_a: c.triggersA ?? [],
+          triggers_b: c.triggersB ?? [],
         })),
         loopholes: report.unguardedExemptions.map((l) => ({
-          exempt_clause: l.clauseId,
-          actor: 'VerifiedProvider',
-          base_clause: 'PRIV-HIPAA-9.3',
-          impacted_controls: ['PHI_REDACTED', 'CISO_SIGNOFF'],
+          exempt_clause: l.exemptClause || l.clauseId,
+          exempt_title: l.exemptTitle || '',
+          actor: l.actor,
+          base_clause: l.baseClause,
+          base_title: l.baseTitle || '',
+          impacted_controls: l.impactedControls ?? [],
         })),
         cypher: {
           conflicts: 'AUDIT OVERRIDES*2..6 CYCLES, UNRESOLVED CONTRADICTIONS & UNGUARDED EXEMPTS',
@@ -564,11 +742,12 @@ const server = http.createServer(async (req, res) => {
         let text = '';
         let engine = 'deterministic';
         if (f.filename.toLowerCase().endsWith('.pdf')) {
-          text = await extractPdfText(f.buffer);
-          engine = 'pdfjs-dist';
+          const pdfRes = await extractPdfTextWithLayout(f.buffer, { allowOcr: true, filename: f.filename, sha });
+          text = pdfRes.text;
+          engine = pdfRes.engine;
         } else if (/\.(png|jpe?g|webp)$/i.test(f.filename)) {
           text = await extractImageOcrText(f.buffer, sha, f.filename);
-          engine = 'windows-ocr';
+          engine = process.platform === 'win32' ? 'windows-ocr' : 'tesseract-ocr';
         } else {
           text = f.buffer.toString('utf8');
         }

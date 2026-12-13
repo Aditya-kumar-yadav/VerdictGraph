@@ -81,9 +81,13 @@ async function forgeBridgeFetch(url, options = {}) {
         nodes.push(d);
       }
       nodes.push({ id: c.id, type: "Clause", doc_id: docId, title: c.title, text: c.verbatimQuote, effect: c.effect, section: c.section, file_name: c.sourceDoc, line_ref: c.lineRange });
-      edges.push({ source: c.id, target: c.actor, type: "APPLIES_TO" });
-      edges.push({ source: c.id, target: c.action, type: "GOVERNS" });
+      const actors = Array.isArray(c.actors) && c.actors.length ? c.actors : [c.actor];
+      const actions = Array.isArray(c.actions) && c.actions.length ? c.actions : [c.action];
+      actors.filter(Boolean).forEach((a) => edges.push({ source: c.id, target: a, type: "APPLIES_TO" }));
+      actions.filter(Boolean).forEach((act) => edges.push({ source: c.id, target: act, type: "GOVERNS" }));
       (c.requiredControls || []).forEach((ctrl) => edges.push({ source: c.id, target: ctrl, type: "REQUIRES" }));
+      (c.whenControls || []).forEach((w) => edges.push({ source: c.id, target: w, type: "TRIGGERED_BY" }));
+      (c.unlessControls || []).forEach((u) => edges.push({ source: c.id, target: u, type: "UNLESS" }));
     });
     (ws.edges || []).forEach((e) => edges.push({ source: e.from, target: e.to, type: e.type }));
     data = {
@@ -91,28 +95,46 @@ async function forgeBridgeFetch(url, options = {}) {
       edges,
       stats: { documents: docsMap.size, clauses: (ws.clauses || []).length },
       facets: {
-        actors: Array.from(new Set((ws.clauses || []).map((c) => c.actor))),
-        actions: Array.from(new Set((ws.clauses || []).map((c) => c.action))),
-        conditions: ws.whatIfControls || [],
+        actors: Array.from(new Set((ws.clauses || []).flatMap((c) => c.actors?.length ? c.actors : [c.actor]).filter(Boolean))),
+        actions: Array.from(new Set((ws.clauses || []).flatMap((c) => c.actions?.length ? c.actions : [c.action]).filter(Boolean))),
+        conditions: Array.from(new Set([...(ws.whatIfControls || []), ...(ws.clauses || []).flatMap((c) => [...(c.requiredControls || []), ...(c.whenControls || []), ...(c.unlessControls || [])])])),
       },
       owners: ws.teamwork?.ownerDirectory || TEAMWORK_OWNERS,
     };
   } else if (url.startsWith("/api/evaluate") || url.startsWith("/api/compare")) {
     const ws = await invoke("getWorkspaceData", { issueKey: body.issueKey || "CLM-101" });
     const v = ws.verdict;
-    const mapC = (c) => ({ ...c, file_name: c.sourceDoc, line_ref: c.lineRange, text: c.verbatimQuote, actors: [c.actor], actions: [c.action], requires: c.requiredControls || [], controls: (c.requiredControls || []).slice(0, 2) });
+    const mapC = (c) => ({
+      ...c,
+      file_name: c.sourceDoc,
+      line_ref: c.lineRange,
+      text: c.verbatimQuote,
+      actors: c.actors?.length ? c.actors : [c.actor],
+      actions: c.actions?.length ? c.actions : [c.action],
+      requires: c.requiredControls || [],
+      when: c.whenControls || [],
+      triggered_by: c.whenControls || [],
+      unless_conds: c.unlessControls || [],
+      controls: c.controls?.length ? c.controls : (c.requiredControls || []).slice(0, 2),
+    });
+    const liftedUi = (v.liftedClauses || []).map(mapC);
+    const winningUi = (v.winningClauses?.length ? v.winningClauses : v.governingClause ? [v.governingClause] : []).map(mapC);
     const mapped = {
       verdict: v.verdict,
       actor: body.actor || ws.activeClaim.actor,
       action: body.action || ws.activeClaim.action,
       conditions: body.conditions || ws.activeClaim.evidenceFlags || [],
       latency_ms: v.latencyMs,
-      winning_clauses: v.governingClause ? [mapC(v.governingClause)] : [],
+      winning_clauses: winningUi,
       active_clauses: (v.tieredClauses || []).map(mapC),
+      lifted_clauses: liftedUi,
+      lifted_clause_ids: liftedUi.map((c) => c.id),
+      blind_spots: v.blindSpots || [],
+      cycles: v.cycles || [],
       override_chain: (v.overrideChain || []).filter((h) => h.relation === "OVERRIDES").map((h) => ({ from: h.fromId, to: h.toId, from_ref: h.sourceRef })),
       missing_conditions: v.missingControls || [],
       cypher: `// VerdictGraph Multi-Hop Trace\nCLAIM "${v.issueKey}"\nGOVERNS -> OVERRIDES*0..6 -> "${v.governingClause?.id || "NONE"}"\nVERDICT: ${v.verdict}`,
-      summary: `${v.issueKey}: ${v.verdict} (${v.confidenceScore}%)`,
+      summary: v.summary || `${v.issueKey}: ${v.verdict} (${v.confidenceScore}%)`,
     };
     data = url.startsWith("/api/compare")
       ? {
@@ -131,8 +153,8 @@ async function forgeBridgeFetch(url, options = {}) {
         loopholes: (cf.unguardedExemptions || []).length,
       },
       cycles: (cf.circularOverrides || []).map((c) => ({ cycle_ids: c.cycle })),
-      conflicts: (cf.unresolvedContradictions || []).map((c) => ({ id_a: c.clauseA, id_b: c.clauseB, clause_a: c.clauseA, clause_b: c.clauseB, actor: "VerifiedProvider", action: "SETTLE_CLAIM", effect_a: "ALLOW", effect_b: "DENY", triggers_a: [], triggers_b: [] })),
-      loopholes: (cf.unguardedExemptions || []).map((l) => ({ exempt_clause: l.clauseId, actor: "VerifiedProvider", base_clause: "PRIV-HIPAA-9.3", impacted_controls: ["PHI_REDACTED", "CISO_SIGNOFF"] })),
+      conflicts: (cf.unresolvedContradictions || []).map((c) => ({ id_a: c.clauseA, id_b: c.clauseB, clause_a: c.clauseA, clause_b: c.clauseB, actor: c.actor, action: c.action, effect_a: c.effectA, effect_b: c.effectB, triggers_a: c.triggersA || [], triggers_b: c.triggersB || [] })),
+      loopholes: (cf.unguardedExemptions || []).map((l) => ({ exempt_clause: l.exemptClause || l.clauseId, actor: l.actor, base_clause: l.baseClause, impacted_controls: l.impactedControls || [] })),
       cypher: { conflicts: "AUDIT OVERRIDES CYCLES, CONTRADICTIONS & UNGUARDED EXEMPTS" },
       latency_ms: 2,
     };
@@ -200,9 +222,12 @@ async function forgeBridgeFetch(url, options = {}) {
         file_name: c.sourceDoc || filename,
         line_ref: c.lineRange || "L1-L5",
         text: c.verbatimQuote || c.title,
-        actors: [c.actor || "VerifiedProvider"],
-        actions: [c.action || "SETTLE_CLAIM"],
+        actors: c.actors?.length ? c.actors : [c.actor || "VerifiedProvider"],
+        actions: c.actions?.length ? c.actions : [c.action || "SETTLE_CLAIM"],
         requires: c.requiredControls || [],
+        when: c.whenControls || [],
+        triggered_by: c.whenControls || [],
+        unless_conds: c.unlessControls || [],
       }));
       data = {
         ok: true,
