@@ -9,6 +9,11 @@ import {
   verifyCitationsFailClosed,
 } from '../forge_src/core/document_parser.mjs';
 import {
+  extractStructuredWithLlm,
+  resolveProviderFromKey,
+  synthesizeGroundedAnswer,
+} from '../forge_src/core/llm_bridge.mjs';
+import {
   SEED_CLAIMS,
   SEED_CLAUSES,
   SEED_EDGES,
@@ -133,4 +138,40 @@ test('Confluence storage parser, Jira issue auto-read, and ADF write-back format
   const adf = buildJiraVerdictAdf(res, verifyCitationsFailClosed(res, SEED_CLAUSES));
   assert.equal(adf.body.type, 'doc');
   assert.equal(adf.body.content.length >= 4, true);
+});
+
+test('llm_bridge supports Covexcode deepseek-v4-flash and Gemini with mocked fetch', async () => {
+  const cfg = resolveProviderFromKey('', {
+    COVEXCODE_ENDPOINT: 'https://llm.covexcode.com/v1',
+    COVEXCODE_MODEL: 'deepseek-v4-flash',
+    COVEXCODE_API_KEY: 'bx-test-key',
+  });
+  assert.equal(cfg.provider, 'covexcode');
+  assert.equal(cfg.model, 'deepseek-v4-flash');
+
+  const mockFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      choices: [{ message: { content: '{"claimId":"CLM-777","summary":"Mock MRI","crossBorder":true}' } }],
+    }),
+  });
+  const ext = await extractStructuredWithLlm({
+    filename: 'mri.txt',
+    textFallback: 'MRI claim',
+    env: { COVEXCODE_API_KEY: 'bx-test-key', COVEXCODE_MODEL: 'deepseek-v4-flash' },
+    fetchFn: mockFetch,
+  });
+  assert.equal(ext.provider, 'covexcode:deepseek-v4-flash');
+  assert.equal(ext.extracted.claimId, 'CLM-777');
+
+  const syn = await synthesizeGroundedAnswer({
+    question: 'Why blocked?',
+    verdict: evaluateClaim(SEED_CLAIMS[0], SEED_CLAUSES, SEED_EDGES),
+    env: { COVEXCODE_API_KEY: 'bx-test-key', COVEXCODE_MODEL: 'deepseek-v4-flash' },
+    fetchFn: async () => ({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: 'Blocked by PRIV-HIPAA-9.3.' } }] }),
+    }),
+  });
+  assert.match(syn.answer, /PRIV-HIPAA-9\.3/);
 });

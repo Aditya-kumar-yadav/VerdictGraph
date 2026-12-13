@@ -2,6 +2,10 @@ import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import Resolver from '@forge/resolver';
 import {
+  extractStructuredWithLlm,
+  synthesizeGroundedAnswer,
+} from './core/llm_bridge.mjs';
+import {
   buildJiraVerdictAdf,
   computeSha256,
   extractClausesDeterministic,
@@ -462,7 +466,15 @@ resolver.define('seedDemoData', async (req) => {
 });
 
 resolver.define('extractClaimWithGemini', async (req) => {
-  const { filename = 'upload.png', base64Image, mimeType = 'image/png', textFallback = '', geminiApiKey } = req.payload ?? {};
+  const {
+    filename = 'upload.png',
+    base64Image,
+    mimeType = 'image/png',
+    textFallback = '',
+    geminiApiKey,
+    apiKey,
+  } = req.payload ?? {};
+  const activeKey = apiKey || geminiApiKey || '';
   const sha = computeSha256(`${filename}:${textFallback}:${base64Image ? base64Image.slice(0, 64) : ''}`);
 
   try {
@@ -474,37 +486,22 @@ resolver.define('extractClaimWithGemini', async (req) => {
     // Ignore cache miss outside Forge
   }
 
-  let geminiJson = null;
-  if (geminiApiKey) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
-    const parts = [
-      {
-        text: 'Extract compliance and claim fields as strict JSON with keys: claimId (string), summary (string), amount (string), crossBorder (boolean), phiPresent (boolean), actors (string[]), actions (string[]), requires (string[]), unless (string[]), overrides (string[]), missingControls (string[]).',
-      },
-    ];
-    if (textFallback) parts.push({ text: `Document text:\n${textFallback.slice(0, 8000)}` });
-    if (base64Image) parts.push({ inline_data: { mime_type: mimeType, data: base64Image } });
+  const llmOut = await extractStructuredWithLlm({
+    filename,
+    textFallback,
+    base64Image,
+    mimeType,
+    apiKey: activeKey,
+    env: process.env,
+    fetchFn: api.fetch,
+  });
 
-    try {
-      const res = await api.fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: { responseMimeType: 'application/json' },
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
-        geminiJson = JSON.parse(rawText);
-      }
-    } catch {
-      // Fall back cleanly to deterministic extraction
-    }
-  }
-
-  const normalized = normalizeUploadedClaim({ filename, text: textFallback, geminiJson });
+  const normalized = normalizeUploadedClaim({
+    filename,
+    text: textFallback,
+    geminiJson: llmOut?.extracted ?? null,
+  });
+  if (llmOut?.provider) normalized.mode = llmOut.provider;
   const parsedPolicy = textFallback ? extractClausesDeterministic({ filename, text: textFallback }) : null;
 
   const state = await loadState();
@@ -527,6 +524,7 @@ resolver.define('extractClaimWithGemini', async (req) => {
 resolver.define('solveQuery', async (req) => {
   const question = String(req.payload?.question ?? '');
   const issueKey = String(req.payload?.issueKey ?? 'CLM-101');
+  const activeKey = String(req.payload?.apiKey || req.payload?.geminiApiKey || '');
   const { claims, clauses, edges } = await loadState();
 
   const compareMatch = question.match(/compare\s+([A-Za-z0-9_]+)\s+vs\.?\s+([A-Za-z0-9_]+)/i);
@@ -543,15 +541,24 @@ resolver.define('solveQuery', async (req) => {
   const claim = claims.find((c) => c.issueKey === issueKey) ?? claims[0];
   const verdict = evaluateClaim(claim, clauses, edges);
   const citationCheck = verifyCitationsFailClosed(verdict, clauses);
+  const llm = await synthesizeGroundedAnswer({
+    question,
+    verdict,
+    apiKey: activeKey,
+    env: process.env,
+    fetchFn: api.fetch,
+  });
+
   return {
-    mode: 'deterministic-solver',
+    mode: llm?.provider || 'deterministic-solver',
     question,
     verdict,
     citationCheck,
     answer:
-      verdict.verdict === 'ALLOWED'
+      llm?.answer ||
+      (verdict.verdict === 'ALLOWED'
         ? `${claim.issueKey} is ALLOWED (${verdict.confidenceScore}%) under ${verdict.governingClause?.id}.`
-        : `${claim.issueKey} is ${verdict.verdict} (${verdict.confidenceScore}%) by ${verdict.governingClause?.id} (${verdict.governingClause?.sourceDoc}:${verdict.governingClause?.lineRange}). Missing minimal safeguards: ${verdict.minimalSafeguardSet.join(', ')}.`,
+        : `${claim.issueKey} is ${verdict.verdict} (${verdict.confidenceScore}%) by ${verdict.governingClause?.id} (${verdict.governingClause?.sourceDoc}:${verdict.governingClause?.lineRange}). Missing minimal safeguards: ${verdict.minimalSafeguardSet.join(', ')}.`),
   };
 });
 

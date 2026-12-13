@@ -173,4 +173,5 @@ permissions:
   external:
     fetch:
       backend:
+        - https://llm.covexcode.com
         - https://generativelanguage.googleapis.com

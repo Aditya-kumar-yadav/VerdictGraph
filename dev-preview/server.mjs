@@ -1,7 +1,12 @@
 import http from 'node:http';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  extractStructuredWithLlm,
+  synthesizeGroundedAnswer,
+} from '../forge_src/core/llm_bridge.mjs';
 import {
   buildJiraVerdictAdf,
   extractClausesDeterministic,
@@ -23,6 +28,23 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const WEB_DIR = path.join(ROOT, 'web');
+
+// Load local .env secrets safely without modifying git-tracked files
+try {
+  const envRaw = fsSync.readFileSync(path.join(ROOT, '.env'), 'utf8');
+  envRaw.split(/\r?\n/).forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) return;
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) {
+      const k = trimmed.slice(0, eq).trim();
+      const v = trimmed.slice(eq + 1).trim();
+      if (!process.env[k]) process.env[k] = v;
+    }
+  });
+} catch {
+  // .env optional
+}
 
 const state = {
   claims: structuredClone(SEED_CLAIMS),
@@ -272,6 +294,7 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/agent-ask' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)).toString() || '{}');
+      const byoKey = req.headers['x-llm-api-key'] || '';
       const q = String(body.question || '');
       const cmpMatch = q.match(/compare\s+([A-Za-z0-9_]+)\s+vs\.?\s+([A-Za-z0-9_]+)/i);
       if (cmpMatch) {
@@ -294,15 +317,30 @@ const server = http.createServer(async (req, res) => {
       const action = body.active_action || 'SETTLE_CLAIM';
       const conds = body.active_conditions || ['INVOICE_VERIFIED'];
       const evalRes = mapEvaluationForUi(actor, action, conds);
+      const rawVerdict = evaluateClaim(
+        { issueKey: 'CLM-101', actor, action, evidenceFlags: conds },
+        state.clauses,
+        state.edges,
+      );
+      const llm = await synthesizeGroundedAnswer({
+        question: q,
+        verdict: rawVerdict,
+        apiKey: String(byoKey),
+        env: process.env,
+      });
       return sendJson(res, 200, {
         verdict: evalRes.verdict,
-        answer: evalRes.summary,
+        provider: llm?.provider || 'deterministic-zero-key',
+        answer: llm?.answer || evalRes.summary,
+        graph_result: evalRes,
         evaluation: evalRes,
+        telemetry: [llm?.provider ? `LLM: ${llm.provider} (grounded)` : 'Zero-key deterministic'],
       });
     }
 
     if ((p === '/api/import-policy' || p === '/api/upload-file' || p === '/api/prescan-file') && req.method === 'POST') {
       const raw = await readBody(req);
+      const byoKey = req.headers['x-llm-api-key'] || '';
       let filename = 'Uploaded_Policy.md';
       let content = raw.toString('utf8');
       try {
@@ -316,13 +354,24 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/prescan-file') {
         return sendJson(res, 200, { ok: true, filename, pages: 1, chars: content.length });
       }
+      const llmOut = await extractStructuredWithLlm({
+        filename,
+        textFallback: content,
+        apiKey: String(byoKey),
+        env: process.env,
+      });
       const extracted = extractClausesDeterministic({ filename, text: content });
-      const norm = normalizeUploadedClaim({ filename, text: content });
+      const norm = normalizeUploadedClaim({
+        filename,
+        text: content,
+        geminiJson: llmOut?.extracted ?? null,
+      });
       state.clauses.push(...extracted.clauses);
       state.edges.push(...extracted.edges);
       return sendJson(res, 200, {
         ok: true,
         file_name: filename,
+        provider: llmOut?.provider || norm.mode,
         clause_count: extracted.clauses.length || 1,
         cache_hit: false,
         sample_actor: norm.claim.actor,
