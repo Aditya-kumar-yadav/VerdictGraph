@@ -1,0 +1,18 @@
+{
+  "name": "verdictgraph",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "VerdictGraph — Codegeist 2026 Policy, Claims & Compliance Verdict Engine on Atlassian Forge.",
+  "main": "forge_src/index.js",
+  "scripts": {
+    "dev": "node dev-preview/server.mjs",
+    "test": "node --test tests/core.test.mjs",
+    "lint": "forge lint"
+  },
+  "dependencies": {
+    "@forge/api": "^6.1.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/kvs": "^1.0.0",
+    "@forge/resolver": "^1.7.0"
+  }
+}
