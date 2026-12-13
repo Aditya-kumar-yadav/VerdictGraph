@@ -58,25 +58,36 @@ export function extractJsonObject(rawText = '') {
 
 export function resolveProviderFromKey(apiKey, env = {}) {
   const key = String(apiKey || '').trim();
-  const covexKey = key.startsWith('bx-') ? key : !key ? String(env.COVEXCODE_API_KEY || '').trim() : '';
-  const geminiKey = key.startsWith('AIza') ? key : !key ? String(env.GEMINI_API_KEY || '').trim() : '';
+  const isCovex = (k) => k.startsWith('bx-');
+  const isGemini = (k) => k.startsWith('AIza') || k.startsWith('AQ.');
+  const preferred = String(env.VERDICTGRAPH_LLM_PROVIDER || env.LLM_PROVIDER || '').trim().toLowerCase();
 
-  if (covexKey) {
-    return {
-      provider: 'covexcode',
-      apiKey: covexKey,
-      endpoint: String(env.COVEXCODE_ENDPOINT || 'https://llm.covexcode.com/v1').replace(/\/+$/, ''),
-      model: String(env.COVEXCODE_MODEL || 'deepseek-v4-flash'),
-    };
-  }
-  if (geminiKey) {
+  const covexKey = isCovex(key) ? key : !key ? String(env.COVEXCODE_API_KEY || '').trim() : '';
+  const geminiKey = isGemini(key) ? key : !key ? String(env.GEMINI_API_KEY || '').trim() : '';
+
+  const buildCovex = () => ({
+    provider: 'covexcode',
+    apiKey: covexKey,
+    endpoint: String(env.COVEXCODE_ENDPOINT || 'https://llm.covexcode.com/v1').replace(/\/+$/, ''),
+    model: String(env.COVEXCODE_MODEL || 'deepseek-v4-flash'),
+  });
+  const buildGemini = () => {
+    const model = String(env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
     return {
       provider: 'gemini',
       apiKey: geminiKey,
-      endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-      model: String(env.GEMINI_MODEL || 'gemini-2.5-flash'),
+      endpoint: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      model,
     };
-  }
+  };
+
+  if (isGemini(key)) return buildGemini();
+  if (isCovex(key)) return buildCovex();
+  if (preferred === 'gemini' && geminiKey) return buildGemini();
+  if (preferred === 'covexcode' && covexKey) return buildCovex();
+  if (geminiKey && !covexKey) return buildGemini();
+  if (covexKey) return buildCovex();
+  if (geminiKey) return buildGemini();
   return null;
 }
 

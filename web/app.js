@@ -21,7 +21,7 @@ function getStoredByoKey() {
 
 function inferProviderLabel(key) {
   if (!key) return "Zero-key / Server default";
-  if (key.startsWith("AIza")) return "Gemini (BYO Key)";
+  if (key.startsWith("AIza") || key.startsWith("AQ.")) return "Gemini (BYO Key)";
   if (key.startsWith("sk-ant-")) return "Anthropic (BYO Key)";
   if (key.startsWith("bx-")) return "DeepSeek / Covexcode (BYO Key)";
   if (key.startsWith("sk-")) return "OpenAI (BYO Key)";

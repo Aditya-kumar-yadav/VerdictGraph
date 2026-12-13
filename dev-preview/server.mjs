@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 const execFileAsync = promisify(execFile);
 import {
   extractStructuredWithLlm,
+  resolveProviderFromKey,
   synthesizeGroundedAnswer,
 } from '../forge_src/core/llm_bridge.mjs';
 import {
@@ -69,8 +70,10 @@ function canTryEnvLlm(byoKey) {
 
 async function runLlmWithFastEnvCircuit({ filename, textFallback, base64Image, mimeType, byoKey }) {
   const hasByo = Boolean(String(byoKey || '').trim());
-  if (!hasByo && Date.now() < state.envLlmBlockedUntil) return null;
-  const maxWaitMs = hasByo ? 10500 : 2200;
+  const cfg = resolveProviderFromKey(byoKey, process.env);
+  if (!cfg) return null;
+  if (!hasByo && cfg.provider !== 'gemini' && Date.now() < state.envLlmBlockedUntil) return null;
+  const maxWaitMs = hasByo || cfg.provider === 'gemini' ? 10500 : 2200;
   const timer = new Promise((resolve) => setTimeout(() => resolve({ __timedOut: true }), maxWaitMs));
   const llmPromise = extractStructuredWithLlm({
     filename,
@@ -82,7 +85,7 @@ async function runLlmWithFastEnvCircuit({ filename, textFallback, base64Image, m
   });
   const res = await Promise.race([llmPromise, timer]);
   if (!res || res.__timedOut) {
-    if (!hasByo) state.envLlmBlockedUntil = Date.now() + 60_000;
+    if (!hasByo && cfg.provider !== 'gemini') state.envLlmBlockedUntil = Date.now() + 60_000;
     return null;
   }
   return res;

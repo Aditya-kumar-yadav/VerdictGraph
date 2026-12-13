@@ -376,4 +376,9 @@ test('extractJsonObject parses markdown-fenced and prose-wrapped Vision LLM outp
   });
   assert.equal(visExt.extracted.clauses.length, 1);
   assert.equal(visExt.extracted.clauses[0].requires[0], 'CISO_SIGNOFF');
+
+  const gemAqCfg = resolveProviderFromKey('AQ.TestKey123', { GEMINI_MODEL: 'gemini-3.5-flash-lite' });
+  assert.equal(gemAqCfg.provider, 'gemini');
+  assert.equal(gemAqCfg.model, 'gemini-3.5-flash-lite');
+  assert.match(gemAqCfg.endpoint, /gemini-3\.5-flash-lite:generateContent$/);
 });
