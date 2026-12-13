@@ -41,9 +41,11 @@ export async function extractStructuredWithLlm({
   if (!cfg || !fetchFn) return null;
 
   const prompt =
-    'Extract compliance and claim fields as strict JSON with keys: ' +
-    'claimId (string), summary (string), amount (string), crossBorder (boolean), phiPresent (boolean), ' +
-    'actors (string[]), actions (string[]), requires (string[]), unless (string[]), overrides (string[]), missingControls (string[]).';
+    'Read the entire document/image carefully and extract real compliance rules & claim fields as strict JSON with keys: ' +
+    'claimId (string), summary (string), amount (string or null), crossBorder (boolean), phiPresent (boolean), ' +
+    'actors (string[]), actions (string[]), requires (string[]), unless (string[]), overrides (string[]), missingControls (string[]), ' +
+    'and clauses (array of { id, title, effect: "ALLOW"|"DENY"|"REQUIRE", verbatimQuote, actors, actions, requires, overrides }). ' +
+    'Never invent rules not present in the document.';
 
   try {
     if (cfg.provider === 'covexcode') {
@@ -69,7 +71,7 @@ export async function extractStructuredWithLlm({
           response_format: { type: 'json_object' },
           temperature: 0.1,
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
       });
       if (!res.ok) return null;
       const data = await res.json();
@@ -92,7 +94,7 @@ export async function extractStructuredWithLlm({
           contents: [{ parts }],
           generationConfig: { responseMimeType: 'application/json' },
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
       });
       if (!res.ok) return null;
       const data = await res.json();
@@ -151,7 +153,7 @@ export async function synthesizeGroundedAnswer({
           ],
           temperature: 0.1,
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
       });
       if (!res.ok) return null;
       const data = await res.json();
@@ -174,7 +176,7 @@ export async function synthesizeGroundedAnswer({
             },
           ],
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
       });
       if (!res.ok) return null;
       const data = await res.json();

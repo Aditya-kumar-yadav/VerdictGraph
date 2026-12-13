@@ -188,6 +188,12 @@ async function forgeBridgeFetch(url, options = {}) {
         textFallback,
         geminiApiKey: getStoredByoKey(),
       });
+      if (ext && ext.ok === false) {
+        return new Response(JSON.stringify({ detail: ext.detail || "Extraction failed" }), {
+          status: 422,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       window._vgForgeSeen.add(fp);
       const clauses = (ext.clauses || []).map((c) => ({
         ...c,

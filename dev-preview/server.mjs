@@ -9,6 +9,7 @@ import {
 } from '../forge_src/core/llm_bridge.mjs';
 import {
   buildJiraVerdictAdf,
+  clausesFromLlmExtraction,
   computeSha256,
   extractClausesDeterministic,
   normalizeUploadedClaim,
@@ -52,7 +53,25 @@ const state = {
   clauses: structuredClone(SEED_CLAUSES),
   edges: structuredClone(SEED_EDGES),
   uploadCache: new Map(),
+  ocrCache: new Map(),
 };
+
+async function extractImageOcrText(buffer, sha) {
+  if (sha && state.ocrCache.has(sha)) {
+    return state.ocrCache.get(sha);
+  }
+  try {
+    const { createWorker } = await import('tesseract.js');
+    const worker = await createWorker('eng');
+    const res = await worker.recognize(buffer);
+    await worker.terminate();
+    const cleaned = String(res?.data?.text || '').replace(/\r\n/g, '\n').trim();
+    if (sha && cleaned) state.ocrCache.set(sha, cleaned);
+    return cleaned;
+  } catch {
+    return '';
+  }
+}
 
 function parseMultipartFiles(rawBuf, contentType = '') {
   const m = String(contentType).match(/boundary=(?:"([^"]+)"|([^\s;]+))/i);
@@ -108,6 +127,7 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
   const lowerName = filename.toLowerCase();
   let base64Image = null;
   let mimeType = 'image/png';
+  let ocrUsed = false;
 
   if (!text && buffer) {
     if (lowerName.endsWith('.pdf')) {
@@ -120,6 +140,7 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
     }
   }
 
+  // 1. Try real Vision / LLM API first if key is configured
   const llmOut = await extractStructuredWithLlm({
     filename,
     textFallback: text,
@@ -129,12 +150,24 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
     env: process.env,
   });
 
-  let extracted = extractClausesDeterministic({ filename, text });
+  // 2. For images, run real local Tesseract OCR on the actual pixels if Vision LLM didn't return text/clauses
+  if (!text && base64Image && (!llmOut?.extracted || !(llmOut.extracted.clauses?.length || llmOut.extracted.summary))) {
+    text = await extractImageOcrText(buffer, sha);
+    ocrUsed = Boolean(text);
+  }
+
+  // 3. Build real clauses from Vision JSON or extracted OCR/PDF text (ZERO fake fallback!)
+  let extracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
+  if (extracted.clauses.length === 0 && text.trim()) {
+    extracted = extractClausesDeterministic({ filename, text });
+  }
+
   if (extracted.clauses.length === 0) {
-    const fallbackText =
-      llmOut?.extracted?.summary ||
-      `Uploaded ${filename} — policy & claim verification requires INVOICE_VERIFIED and CISO_SIGNOFF.`;
-    extracted = extractClausesDeterministic({ filename, text: fallbackText });
+    const err = new Error(
+      `No readable policy or claim text found in '${filename}'. Upload clear text/PDF or configure a working Vision API key.`,
+    );
+    err.statusCode = 422;
+    throw err;
   }
 
   const norm = normalizeUploadedClaim({
@@ -158,10 +191,10 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
     ok: true,
     file: filename,
     file_name: filename,
-    provider: llmOut?.provider || norm.mode,
+    provider: llmOut?.provider || (ocrUsed ? 'tesseract-ocr' : norm.mode),
     clause_count: uiClauses.length,
     cache_hit: false,
-    preview_text: text || llmOut?.extracted?.summary || `Compiled ${uiClauses.length} clauses from ${filename}`,
+    preview_text: text || llmOut?.extracted?.summary || '',
     uploaded_doc: {
       file: filename,
       title: filename,
@@ -485,18 +518,29 @@ const server = http.createServer(async (req, res) => {
           });
         }
         let text = '';
+        let engine = 'deterministic';
         if (f.filename.toLowerCase().endsWith('.pdf')) {
           text = await extractPdfText(f.buffer);
-        } else if (!/\.(png|jpe?g|webp)$/i.test(f.filename)) {
+          engine = 'pdfjs-dist';
+        } else if (/\.(png|jpe?g|webp)$/i.test(f.filename)) {
+          text = await extractImageOcrText(f.buffer, sha);
+          engine = 'tesseract-ocr';
+        } else {
           text = f.buffer.toString('utf8');
         }
         const preview = extractClausesDeterministic({ filename: f.filename, text });
+        if (preview.clauses.length === 0) {
+          return sendJson(res, 422, {
+            ok: false,
+            detail: `No readable text found in '${f.filename}'.`,
+          });
+        }
         return sendJson(res, 200, {
           ok: true,
           filename: f.filename,
-          clause_count: Math.max(1, preview.clauses.length),
+          clause_count: preview.clauses.length,
           cache_hit: false,
-          engine: f.filename.toLowerCase().endsWith('.pdf') ? 'pdfjs-dist' : 'deterministic',
+          engine,
         });
       }
 
@@ -572,7 +616,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(bytes);
   } catch (err) {
-    sendJson(res, 404, { error: err?.message || 'Not found' });
+    sendJson(res, err?.statusCode || 404, { detail: err?.message || 'Not found', error: err?.message || 'Not found' });
   }
 });
 

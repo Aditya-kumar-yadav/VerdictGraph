@@ -7,6 +7,7 @@ import {
 } from './core/llm_bridge.mjs';
 import {
   buildJiraVerdictAdf,
+  clausesFromLlmExtraction,
   computeSha256,
   extractClausesDeterministic,
   inferClaimFromJiraIssue,
@@ -502,23 +503,29 @@ resolver.define('extractClaimWithGemini', async (req) => {
     geminiJson: llmOut?.extracted ?? null,
   });
   if (llmOut?.provider) normalized.mode = llmOut.provider;
-  const parsedPolicy = extractClausesDeterministic({
-    filename,
-    text: textFallback || llmOut?.extracted?.summary || `Uploaded ${filename} — requires INVOICE_VERIFIED and CISO_SIGNOFF.`,
-  });
+  let parsedPolicy = clausesFromLlmExtraction(filename, llmOut?.extracted);
+  if (parsedPolicy.clauses.length === 0 && String(textFallback || '').trim()) {
+    parsedPolicy = extractClausesDeterministic({ filename, text: textFallback });
+  }
+
+  if (parsedPolicy.clauses.length === 0) {
+    return {
+      ok: false,
+      detail: `Could not extract readable clauses from '${filename}'. Configure a working Vision API key or upload readable text.`,
+    };
+  }
 
   const state = await loadState();
   state.claims.unshift(normalized.claim);
-  if (parsedPolicy?.clauses?.length) {
-    state.clauses.push(...parsedPolicy.clauses);
-    state.edges.push(...parsedPolicy.edges);
-  }
+  state.clauses.push(...parsedPolicy.clauses);
+  state.edges.push(...parsedPolicy.edges);
   await persistState({ claims: state.claims, clauses: state.clauses, edges: state.edges });
 
   const result = {
+    ok: true,
     ...normalized,
     clauses: parsedPolicy.clauses,
-    parsedClausesCount: parsedPolicy?.clauses?.length ?? 0,
+    parsedClausesCount: parsedPolicy.clauses.length,
     cacheHit: false,
   };
   try {

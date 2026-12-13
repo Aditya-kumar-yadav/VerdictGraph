@@ -157,9 +157,77 @@ export function extractClausesDeterministic({
   };
 }
 
+export function clausesFromLlmExtraction(filename, extracted) {
+  if (!extracted || typeof extracted !== 'object') return { clauses: [], edges: [] };
+  const clauses = [];
+  const edges = [];
+
+  if (Array.isArray(extracted.clauses) && extracted.clauses.length > 0) {
+    extracted.clauses.forEach((item, idx) => {
+      const id = String(item.id || `VIS-${idx + 1}`);
+      const quote = String(item.verbatimQuote || item.verbatim_quote || item.summary || item.title || '').trim();
+      if (!quote) return;
+      const effRaw = String(item.effect || 'REQUIRE').toUpperCase();
+      const effect = effRaw === 'ALLOW' || effRaw === 'DENY' ? effRaw : 'REQUIRE';
+      const reqs = Array.isArray(item.requires) ? item.requires.filter(Boolean) : [];
+      clauses.push({
+        id,
+        title: String(item.title || quote.slice(0, 64)),
+        sourceDoc: filename,
+        section: String(item.section || 'Vision OCR'),
+        lineRange: String(item.lineRange || `L${idx + 1}-L${idx + 1}`),
+        verbatimQuote: quote,
+        actor: Array.isArray(item.actors) && item.actors[0] ? String(item.actors[0]) : 'VerifiedProvider',
+        action: Array.isArray(item.actions) && item.actions[0] ? String(item.actions[0]) : 'SETTLE_CLAIM',
+        effect,
+        requiredControls: reqs,
+        ownerName: 'Vision OCR Extracted',
+        ownerTeam: 'Uploaded Evidence',
+      });
+      (Array.isArray(item.overrides) ? item.overrides : []).forEach((target) => {
+        if (target) {
+          edges.push({
+            id: `edge-vis-${edges.length + 1}`,
+            from: id,
+            to: String(target),
+            type: 'OVERRIDES',
+            label: `${id} overrides ${target}`,
+          });
+        }
+      });
+    });
+    return { clauses, edges };
+  }
+
+  if (extracted.summary) {
+    const id = String(extracted.claimId || 'VIS-1');
+    const reqs = Array.isArray(extracted.requires)
+      ? extracted.requires
+      : Array.isArray(extracted.missingControls)
+        ? extracted.missingControls
+        : [];
+    clauses.push({
+      id,
+      title: String(extracted.summary).slice(0, 64),
+      sourceDoc: filename,
+      section: 'Vision OCR',
+      lineRange: 'L1-L1',
+      verbatimQuote: String(extracted.summary),
+      actor: Array.isArray(extracted.actors) && extracted.actors[0] ? String(extracted.actors[0]) : 'VerifiedProvider',
+      action: Array.isArray(extracted.actions) && extracted.actions[0] ? String(extracted.actions[0]) : 'SETTLE_CLAIM',
+      effect: Array.isArray(extracted.missingControls) && extracted.missingControls.length > 0 ? 'REQUIRE' : 'ALLOW',
+      requiredControls: reqs,
+      ownerName: 'Vision OCR Extracted',
+      ownerTeam: 'Uploaded Evidence',
+    });
+  }
+
+  return { clauses, edges };
+}
+
 /**
- * Normalizes uploaded claim/policy extraction from either Gemini 2.5 Flash JSON
- * or deterministic zero-key text parsing.
+ * Normalizes uploaded claim/policy extraction from either Vision LLM JSON
+ * or deterministic zero-key text parsing—without fabricating fake values.
  */
 export function normalizeUploadedClaim({ filename = 'upload.png', text = '', geminiJson = null }) {
   const sha256 = computeSha256(`${filename}:${text}:${JSON.stringify(geminiJson ?? {})}`);
@@ -168,18 +236,17 @@ export function normalizeUploadedClaim({ filename = 'upload.png', text = '', gem
     const req = Array.isArray(geminiJson.requires) ? geminiJson.requires : [];
     const missing = Array.isArray(geminiJson.missingControls) ? geminiJson.missingControls : [];
     const flags = req.filter((c) => !missing.includes(c));
-    if (flags.length === 0) flags.push('INVOICE_VERIFIED');
 
     return {
-      mode: 'gemini-2.5-flash-vision',
+      mode: 'vision-llm',
       sha256,
       claim: {
-        issueKey: geminiJson.claimId || `CLM-${Math.floor(300 + Math.random() * 600)}`,
-        summary: geminiJson.summary || `Extracted Claim (${filename})`,
+        issueKey: geminiJson.claimId || `CLM-${sha256.slice(0, 4).toUpperCase()}`,
+        summary: geminiJson.summary || text.trim().slice(0, 72) || filename,
         domain: geminiJson.phiPresent ? 'Healthcare Compliance' : 'Insurance Claims',
         actor: Array.isArray(geminiJson.actors) && geminiJson.actors[0] ? geminiJson.actors[0] : 'VerifiedProvider',
         action: Array.isArray(geminiJson.actions) && geminiJson.actions[0] ? geminiJson.actions[0] : 'SETTLE_CLAIM',
-        amount: geminiJson.amount || '$4,200',
+        amount: geminiJson.amount || null,
         crossBorder: Boolean(geminiJson.crossBorder),
         phiPresent: Boolean(geminiJson.phiPresent),
         evidenceFlags: flags,
@@ -187,24 +254,26 @@ export function normalizeUploadedClaim({ filename = 'upload.png', text = '', gem
     };
   }
 
-  // Zero-key deterministic fallback
-  const lower = `${filename} ${text}`.toLowerCase();
-  const evidenceFlags = ['INVOICE_VERIFIED'];
-  if (/phi_redacted|redacted|anonymized/i.test(lower)) evidenceFlags.push('PHI_REDACTED');
-  if (/ciso_signoff|ciso approved/i.test(lower)) evidenceFlags.push('CISO_SIGNOFF');
-  if (/hsm_tokenized|tokenized/i.test(lower)) evidenceFlags.push('HSM_TOKENIZED');
-  if (/dpa_executed|dpa signed/i.test(lower)) evidenceFlags.push('DPA_EXECUTED');
+  // Zero-key deterministic extraction strictly from actual text
+  const lower = String(text || '').toLowerCase();
+  const evidenceFlags = [];
+  if (/invoice[_\s]?verified|receipt attached/i.test(lower)) evidenceFlags.push('INVOICE_VERIFIED');
+  if (/phi[_\s]?redacted|redacted|anonymized/i.test(lower)) evidenceFlags.push('PHI_REDACTED');
+  if (/ciso[_\s]?signoff|ciso approved/i.test(lower)) evidenceFlags.push('CISO_SIGNOFF');
+  if (/hsm[_\s]?tokenized|tokenized/i.test(lower)) evidenceFlags.push('HSM_TOKENIZED');
+  if (/dpa[_\s]?executed|dpa signed/i.test(lower)) evidenceFlags.push('DPA_EXECUTED');
+  const amountMatch = String(text || '').match(/\$[\d,]+(?:\.\d{2})?/);
 
   return {
     mode: 'deterministic-zero-key',
     sha256,
     claim: {
-      issueKey: `CLM-${Math.floor(300 + Math.random() * 600)}`,
-      summary: text.trim() ? text.trim().slice(0, 72) : `Uploaded Document (${filename})`,
+      issueKey: `CLM-${sha256.slice(0, 4).toUpperCase()}`,
+      summary: text.trim() ? text.trim().slice(0, 72) : filename,
       domain: /ledger|pci|fintech/i.test(lower) ? 'FinTech Release' : 'Insurance Claims',
-      actor: /ledger|pci/i.test(lower) ? 'ReleaseEngineer' : 'VerifiedProvider',
-      action: /ledger|pci/i.test(lower) ? 'EXPORT_LEDGER' : 'SETTLE_CLAIM',
-      amount: '$4,200',
+      actor: /ledger|pci/i.test(lower) ? 'ReleaseEngineer' : /contractor/i.test(lower) ? 'Contractor' : 'VerifiedProvider',
+      action: /ledger|pci/i.test(lower) ? 'EXPORT_LEDGER' : /export.*pii/i.test(lower) ? 'EXPORT_PII' : 'SETTLE_CLAIM',
+      amount: amountMatch ? amountMatch[0] : null,
       crossBorder: /cross-border|eu|international/i.test(lower),
       phiPresent: /phi|mri|medical|patient/i.test(lower),
       evidenceFlags,

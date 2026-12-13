@@ -73,14 +73,22 @@ Overrides POL-INS-101.
   assert.equal(extracted.clauses[0].lineRange, 'L2-L3');
   assert.equal(extracted.edges[0].type, 'OVERRIDES');
 
-  // Zero-key upload fallback
+  // Zero-key upload without PHI_REDACTED should NOT inject fake flags
+  const plainClaim = normalizeUploadedClaim({
+    filename: 'medical_claim.png',
+    text: 'cross-border MRI invoice $2,500',
+    geminiJson: null,
+  });
+  assert.equal(plainClaim.mode, 'deterministic-zero-key');
+  assert.equal(plainClaim.claim.phiPresent, true);
+  assert.equal(plainClaim.claim.amount, '$2,500');
+  assert.equal(plainClaim.claim.evidenceFlags.includes('PHI_REDACTED'), false);
+
   const fallbackClaim = normalizeUploadedClaim({
     filename: 'medical_claim.png',
     text: 'cross-border MRI invoice phi_redacted',
     geminiJson: null,
   });
-  assert.equal(fallbackClaim.mode, 'deterministic-zero-key');
-  assert.equal(fallbackClaim.claim.phiPresent, true);
   assert.equal(fallbackClaim.claim.evidenceFlags.includes('PHI_REDACTED'), true);
 });
 
