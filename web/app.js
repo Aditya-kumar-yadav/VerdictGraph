@@ -928,7 +928,7 @@ function buildScenarioFlowGraph(res, cmp) {
       kind: "condition",
       compact: true,
       cardTone: isCausalCond ? "tone-cause" : isExceptionResolve ? "tone-allow" : "",
-      x: condX + condCol * 310,
+      x: condX + condCol * 360,
       y: 110 + condRow * 106,
       headerIcon: NODE_ICONS.condition,
       headerTitle: cond,
@@ -1063,7 +1063,7 @@ function buildScenarioFlowGraph(res, cmp) {
 
   // Final Outcome Verdict Card on far right (Column 4) with +70px curve gutter
   const hasRightColNodes = relevantConds.length > 0 || relevantCtrls.length > 0;
-  const verdictX = condX + (relevantConds.length > 0 ? condCols * 310 + 70 : hasRightColNodes ? 310 + 70 : 50);
+  const verdictX = condX + (relevantConds.length > 0 ? condCols * 360 + 70 : hasRightColNodes ? 360 + 70 : 50);
   const vCls = res.verdict === "ALLOWED" ? "nb-allow" : res.verdict === "DENIED" ? "nb-deny" : "nb-req";
   const vCol = res.verdict === "ALLOWED" ? "v-green" : res.verdict === "DENIED" ? "v-red" : "v-amber";
   const vTone = isDenied ? "tone-deny" : isConflict ? "tone-cause" : res.verdict === "ALLOWED" ? "tone-allow" : "";
@@ -1370,6 +1370,67 @@ function renderNodesAndWires() {
   drawWires();
 }
 
+function buildRoutedWirePath(p1, p2, w, cardBoxes, laneState) {
+  const sameNodeSide = Math.abs(p2.x - p1.x) < 36;
+  if (sameNodeSide) {
+    const lane = laneState.side++;
+    const goLeft = String(w.to || "").startsWith("in-");
+    const swing = (goLeft ? -1 : 1) * (46 + lane * 12);
+    return `M ${p1.x} ${p1.y} C ${p1.x + swing} ${p1.y}, ${p2.x + swing} ${p2.y}, ${p2.x} ${p2.y}`;
+  }
+
+  if (p2.x <= p1.x + 16) {
+    const lane = laneState.side++;
+    const dirY = p2.y >= p1.y ? 1 : -1;
+    const midY = (p1.y + p2.y) / 2;
+    const padX = 28 + lane * 10;
+    const rightTurnX = p1.x + padX;
+    const leftTurnX = p2.x - padX;
+    return `M ${p1.x} ${p1.y} C ${rightTurnX} ${p1.y}, ${rightTurnX} ${p1.y + dirY * 22}, ${rightTurnX} ${midY} L ${leftTurnX} ${midY} C ${leftTurnX} ${p2.y - dirY * 22}, ${leftTurnX} ${p2.y}, ${p2.x} ${p2.y}`;
+  }
+
+  const spanMinX = p1.x + 14;
+  const spanMaxX = p2.x - 14;
+  const xBlockers = cardBoxes.filter(
+    (c) => c.id !== w.fromNode && c.id !== w.toNode && c.right > spanMinX && c.left < spanMaxX
+  );
+  const segMinY = Math.min(p1.y, p2.y) - 14;
+  const segMaxY = Math.max(p1.y, p2.y) + 14;
+  const hitsCard = xBlockers.some((c) => c.bottom > segMinY && c.top < segMaxY);
+
+  if (!hitsCard) {
+    const dx = Math.max(55, Math.abs(p2.x - p1.x) * 0.45);
+    return `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
+  }
+
+  const stackTop = Math.min(...xBlockers.map((c) => c.top));
+  const stackBottom = Math.max(...xBlockers.map((c) => c.bottom));
+  const blockLeft = Math.min(...xBlockers.map((c) => c.left));
+  const blockRight = Math.max(...xBlockers.map((c) => c.right));
+
+  const aboveY = stackTop - 26 - laneState.top * 12;
+  const belowY = stackBottom + 26 + laneState.bot * 12;
+  const aboveCost = Math.abs(p1.y - aboveY) + Math.abs(p2.y - aboveY);
+  const belowCost = Math.abs(p1.y - belowY) + Math.abs(p2.y - belowY);
+  const useAbove = aboveCost <= belowCost;
+  const routeY = useAbove ? aboveY : belowY;
+  if (useAbove) laneState.top += 1;
+  else laneState.bot += 1;
+
+  let enterX = Math.max(p1.x + 28, blockLeft - 20);
+  let exitX = Math.min(p2.x - 28, blockRight + 20);
+  if (exitX < enterX) {
+    const mid = (enterX + exitX) / 2;
+    enterX = mid;
+    exitX = mid;
+  }
+
+  const c1dx = Math.max(24, (enterX - p1.x) * 0.55);
+  const c2dx = Math.max(24, (p2.x - exitX) * 0.55);
+  const bridge = exitX > enterX + 2 ? ` L ${exitX} ${routeY}` : "";
+  return `M ${p1.x} ${p1.y} C ${p1.x + c1dx} ${p1.y}, ${enterX - c1dx} ${routeY}, ${enterX} ${routeY}${bridge} C ${exitX + c2dx} ${routeY}, ${p2.x - c2dx} ${p2.y}, ${p2.x} ${p2.y}`;
+}
+
 function drawWires() {
   const svg = document.getElementById("wires-svg");
   const world = document.getElementById("world");
@@ -1378,8 +1439,22 @@ function drawWires() {
   const worldRect = world.getBoundingClientRect();
   const invScale = 1 / (cam.scale || 1);
   const portCache = new Map();
+  const cardBoxes = [];
 
   // Batch all DOM measurements before clearing/mutating SVG
+  document.querySelectorAll("#nodes-layer .node-card[data-node-id]").forEach((cardEl) => {
+    const nid = cardEl.getAttribute("data-node-id");
+    if (!nid) return;
+    const r = cardEl.getBoundingClientRect();
+    cardBoxes.push({
+      id: nid,
+      left: (r.left - worldRect.left) * invScale,
+      top: (r.top - worldRect.top) * invScale,
+      right: (r.right - worldRect.left) * invScale,
+      bottom: (r.bottom - worldRect.top) * invScale,
+    });
+  });
+
   document.querySelectorAll("#nodes-layer [data-port]").forEach((el) => {
     const key = el.getAttribute("data-port");
     if (!key) return;
@@ -1390,14 +1465,14 @@ function drawWires() {
     });
   });
 
+  const laneState = { top: 0, bot: 0, side: 0 };
   const frag = document.createDocumentFragment();
   graphWires.forEach((w, idx) => {
     const p1 = portCache.get(w.from);
     const p2 = portCache.get(w.to);
     if (!p1 || !p2) return;
 
-    const dx = Math.max(55, Math.abs(p2.x - p1.x) * 0.45);
-    const d = `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
+    const d = buildRoutedWirePath(p1, p2, w, cardBoxes, laneState);
 
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", d);
@@ -1458,7 +1533,7 @@ function fitGraph(animate = false) {
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   graphNodes.forEach((n) => {
-    const nw = n.verdictCard ? 280 : n.compact ? 228 : 250;
+    const nw = n.verdictCard ? 280 : n.compact ? 304 : 250;
     const nh = n.compact ? 105 : 222;
     minX = Math.min(minX, n.x);
     minY = Math.min(minY, n.y - (n.floatTag ? 28 : 0));
@@ -3069,7 +3144,7 @@ function renderUploadedDocGraph(data) {
       kind: "normal",
       reason: `${fileName} contains ${c.id} (${c.line_ref})`,
     });
-    if ((c.requires || []).length === 0 && (c.unless_conds || []).length === 0) {
+    if ((c.requires || []).length === 0 && (c.unless_conds || []).length === 0 && (c.triggered_by || []).length === 0) {
       wires.push({
         from: `out-${c.id}`,
         to: "in-verdict",
@@ -3084,8 +3159,27 @@ function renderUploadedDocGraph(data) {
     }
   });
 
+  const shownClauseIds = new Set(shown.map((c) => c.id));
+  shown.forEach((c) => {
+    (c.overrides || []).forEach((targetId) => {
+      if (shownClauseIds.has(targetId) && targetId !== c.id) {
+        wires.push({
+          from: `in-${targetId}`,
+          to: `in-${c.id}`,
+          fromNode: targetId,
+          toNode: c.id,
+          isPrimary: true,
+          label: "OVERRIDES",
+          color: WIRE_COLORS.OVERRIDES,
+          kind: "override",
+          reason: `${c.id} overrides ${targetId}`,
+        });
+      }
+    });
+  });
+
   const condList = Array.from(condSet).slice(0, 5);
-  const verdictX = condList.length > 0 ? 1120 : 810;
+  const verdictX = condList.length > 0 ? 1164 : 810;
   condList.forEach((cond, cIdx) => {
     const condNodeId = `cond-up-${cond}`;
     const ownerInfo = (fullGraph?.owners || TEAMWORK_OWNERS || {})[cond] || {};
@@ -3098,8 +3192,8 @@ function renderUploadedDocGraph(data) {
       y: 110 + cIdx * 114,
       headerIcon: NODE_ICONS.condition,
       headerTitle: cond,
-      badge: "GUARD",
-      badgeClass: "nb-cause",
+      badge: "",
+      badgeClass: "",
       rows: [
         {
           key: "Status",
@@ -3138,6 +3232,18 @@ function renderUploadedDocGraph(data) {
           color: WIRE_COLORS.UNLESS,
           kind: "exception",
           reason: `${c.id} lifted when ${cond} holds`,
+        });
+      } else if ((c.triggered_by || []).includes(cond)) {
+        wires.push({
+          from: `out-${c.id}`,
+          to: `in-cond-${cond}`,
+          fromNode: c.id,
+          toNode: condNodeId,
+          isPrimary: true,
+          label: "TRIGGERED_BY",
+          color: WIRE_COLORS.CAUSE,
+          kind: "override",
+          reason: `${c.id} fires when ${cond} holds`,
         });
       }
     });
