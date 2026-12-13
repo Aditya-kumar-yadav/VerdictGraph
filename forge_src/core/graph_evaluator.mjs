@@ -60,9 +60,16 @@ export const SEED_CLAUSES = [
     verbatimQuote:
       'Outpatient medical claims under $5,000 submitted by verified providers may qualify for fast-track settlement.',
     actor: 'VerifiedProvider',
+    actors: ['VerifiedProvider'],
     action: 'SETTLE_CLAIM',
+    actions: ['SETTLE_CLAIM'],
     effect: 'ALLOW',
+    priority: 40,
     requiredControls: ['INVOICE_VERIFIED'],
+    whenControls: [],
+    unlessControls: [],
+    exempts: [],
+    controls: ['SOC2-CC6.1'],
     ownerName: 'Priya Nair',
     ownerTeam: 'Claims Operations',
   },
@@ -75,9 +82,16 @@ export const SEED_CLAUSES = [
     verbatimQuote:
       'Any claim involving cross-border diagnostics overrides fast-track settlement and shall require PHI_REDACTED, DPA_EXECUTED, and CISO_SIGNOFF.',
     actor: 'VerifiedProvider',
+    actors: ['VerifiedProvider'],
     action: 'SETTLE_CLAIM',
+    actions: ['SETTLE_CLAIM'],
     effect: 'REQUIRE',
+    priority: 115,
     requiredControls: ['INVOICE_VERIFIED', 'PHI_REDACTED', 'DPA_EXECUTED', 'CISO_SIGNOFF'],
+    whenControls: [],
+    unlessControls: [],
+    exempts: [],
+    controls: ['HIPAA-164.514', 'GDPR-Art44'],
     ownerName: 'Dr. Arjun Mehta',
     ownerTeam: 'Privacy & Compliance',
   },
@@ -90,9 +104,16 @@ export const SEED_CLAUSES = [
     verbatimQuote:
       'Release engineers may export anonymized settlement ledgers with MANAGER_APPROVAL.',
     actor: 'ReleaseEngineer',
+    actors: ['ReleaseEngineer'],
     action: 'EXPORT_LEDGER',
+    actions: ['EXPORT_LEDGER'],
     effect: 'ALLOW',
+    priority: 40,
     requiredControls: ['MANAGER_APPROVAL'],
+    whenControls: [],
+    unlessControls: [],
+    exempts: [],
+    controls: ['SOX-ITGC-04'],
     ownerName: 'Marcus Vance',
     ownerTeam: 'Platform FinOps',
   },
@@ -105,9 +126,16 @@ export const SEED_CLAUSES = [
     verbatimQuote:
       'Exports containing cardholder records shall not proceed unless HSM_TOKENIZED and CISO_SIGNOFF are verified.',
     actor: 'ReleaseEngineer',
+    actors: ['ReleaseEngineer'],
     action: 'EXPORT_LEDGER',
+    actions: ['EXPORT_LEDGER'],
     effect: 'DENY',
+    priority: 115,
     requiredControls: ['HSM_TOKENIZED', 'CISO_SIGNOFF'],
+    whenControls: [],
+    unlessControls: [],
+    exempts: [],
+    controls: ['PCI-DSS-3.5'],
     ownerName: 'Elena Rostova',
     ownerTeam: 'Security & Risk',
   },
@@ -120,9 +148,16 @@ export const SEED_CLAUSES = [
     verbatimQuote:
       'Contractors shall not export EU customer PII without DPA_EXECUTED and CISO_SIGNOFF.',
     actor: 'Contractor',
+    actors: ['Contractor'],
     action: 'EXPORT_PII',
+    actions: ['EXPORT_PII'],
     effect: 'DENY',
+    priority: 90,
     requiredControls: ['DPA_EXECUTED', 'CISO_SIGNOFF'],
+    whenControls: [],
+    unlessControls: [],
+    exempts: [],
+    controls: ['GDPR-Art28'],
     ownerName: 'Sora Takahashi',
     ownerTeam: 'Legal Governance',
   },
@@ -135,9 +170,16 @@ export const SEED_CLAUSES = [
     verbatimQuote:
       'FullTimeEmployee analysts may export anonymized metrics once PHI_REDACTED is verified.',
     actor: 'FullTimeEmployee',
+    actors: ['FullTimeEmployee'],
     action: 'EXPORT_PII',
+    actions: ['EXPORT_PII'],
     effect: 'ALLOW',
+    priority: 40,
     requiredControls: ['PHI_REDACTED'],
+    whenControls: [],
+    unlessControls: [],
+    exempts: [],
+    controls: ['SOC2-CC6.6'],
     ownerName: 'Dr. Arjun Mehta',
     ownerTeam: 'Privacy & Compliance',
   },
@@ -150,9 +192,16 @@ export const SEED_CLAUSES = [
     verbatimQuote:
       'VP of Claims may grant emergency settlement exemption during declared regional disasters.',
     actor: 'VerifiedProvider',
+    actors: ['VerifiedProvider'],
     action: 'SETTLE_CLAIM',
+    actions: ['SETTLE_CLAIM'],
     effect: 'ALLOW',
+    priority: 30,
     requiredControls: [],
+    whenControls: ['EmergencyIncidentDeclared'],
+    unlessControls: [],
+    exempts: ['VerifiedProvider'],
+    controls: [],
     ownerName: 'Kiran Rao',
     ownerTeam: 'Executive Risk',
   },
@@ -224,6 +273,71 @@ export const SEED_CLAIMS = [
   },
 ];
 
+function clauseActors(c) {
+  return Array.isArray(c?.actors) && c.actors.length ? c.actors : [c?.actor].filter(Boolean);
+}
+
+function clauseActions(c) {
+  return Array.isArray(c?.actions) && c.actions.length ? c.actions : [c?.action].filter(Boolean);
+}
+
+function matchesScope(c, actor, action) {
+  const acts = clauseActors(c);
+  const actions = clauseActions(c);
+  return (acts.includes(actor) || acts.includes('*')) && (actions.includes(action) || actions.includes('*'));
+}
+
+function listIntersect(a, b) {
+  return a.includes('*') || b.includes('*') ? ['*'] : a.filter((x) => b.includes(x));
+}
+
+function isOverrideReachable(adj, src, target, maxDepth = 5) {
+  const queue = [{ id: src, depth: 0 }];
+  const seen = new Set([src]);
+  while (queue.length > 0) {
+    const { id, depth } = queue.shift();
+    if (depth >= maxDepth) continue;
+    for (const nxt of adj.get(id) ?? []) {
+      if (nxt === target) return true;
+      if (!seen.has(nxt)) {
+        seen.add(nxt);
+        queue.push({ id: nxt, depth: depth + 1 });
+      }
+    }
+  }
+  return false;
+}
+
+function findOverrideCycles(clauses, overrideAdj, allowedIds = null) {
+  const cycles = [];
+  const seen = new Set();
+  function dfs(start, curr, path) {
+    if (path.length > 6) return;
+    for (const next of overrideAdj.get(curr) ?? []) {
+      if (allowedIds && !allowedIds.has(next)) continue;
+      if (next === start && path.length >= 2) {
+        const key = [...path].sort().join('|');
+        if (!seen.has(key)) {
+          seen.add(key);
+          const loop = [...path, start];
+          cycles.push({
+            cycle: loop,
+            description: `Circular OVERRIDES loop: ${loop.join(' -> ')}`,
+          });
+        }
+      } else if (!path.includes(next)) {
+        dfs(start, next, [...path, next]);
+      }
+    }
+  }
+  clauses.forEach((c) => {
+    if (!allowedIds || allowedIds.has(c.id)) {
+      dfs(c.id, c.id, [c.id]);
+    }
+  });
+  return cycles;
+}
+
 /**
  * Computes the minimal hitting-set of safeguards needed to flip DENIED -> ALLOWED.
  */
@@ -239,70 +353,68 @@ export function solveMinimalSafeguardSet(requiredControls, activeFlags) {
 export function auditPolicyConflicts(clauses, edges, limit = 10) {
   const clauseMap = new Map(clauses.map((c) => [c.id, c]));
   const overrideAdj = new Map();
-  const resolvedPairs = new Set();
 
   for (const e of edges) {
     if (e.type === 'OVERRIDES') {
       const list = overrideAdj.get(e.from) ?? [];
       list.push(e.to);
       overrideAdj.set(e.from, list);
-      resolvedPairs.add(`${e.from}->${e.to}`);
-      resolvedPairs.add(`${e.to}->${e.from}`);
     }
   }
 
-  const circularOverrides = [];
-  const seenCycles = new Set();
-
-  function dfs(start, curr, path) {
-    if (path.length > 6) return;
-    for (const next of overrideAdj.get(curr) ?? []) {
-      if (next === start && path.length >= 2) {
-        const key = [...path].sort().join('|');
-        if (!seenCycles.has(key)) {
-          seenCycles.add(key);
-          circularOverrides.push({
-            cycle: [...path, start],
-            description: `Circular OVERRIDES loop: ${[...path, start].join(' -> ')}`,
-          });
-        }
-      } else if (!path.includes(next)) {
-        dfs(start, next, [...path, next]);
-      }
-    }
-  }
-
-  for (const c of clauses) dfs(c.id, c.id, [c.id]);
+  const circularOverrides = findOverrideCycles(clauses, overrideAdj);
 
   const unresolvedContradictions = [];
   for (let i = 0; i < clauses.length; i++) {
     for (let j = i + 1; j < clauses.length; j++) {
       const a = clauses[i];
       const b = clauses[j];
-      const opposing =
-        (a.effect === 'ALLOW' && b.effect === 'DENY') ||
-        (a.effect === 'DENY' && b.effect === 'ALLOW');
-      if (
-        a.actor === b.actor &&
-        a.action === b.action &&
-        opposing &&
-        !resolvedPairs.has(`${a.id}->${b.id}`)
-      ) {
-        unresolvedContradictions.push({
-          clauseA: a.id,
-          clauseB: b.id,
-          relation: 'CONFLICTS_WITH',
-          reason: `${a.id} (${a.effect}) conflicts with ${b.id} (${b.effect}) for (${a.actor} -> ${a.action}) with no OVERRIDES edge.`,
-        });
+      if (a.effect === b.effect || (a.effect !== 'DENY' && b.effect !== 'DENY')) continue;
+
+      const sharedActors = listIntersect(clauseActors(a), clauseActors(b));
+      const sharedActions = listIntersect(clauseActions(a), clauseActions(b));
+      if (sharedActors.length === 0 || sharedActions.length === 0) continue;
+
+      if (isOverrideReachable(overrideAdj, a.id, b.id) || isOverrideReachable(overrideAdj, b.id, a.id)) {
+        continue;
       }
+
+      unresolvedContradictions.push({
+        clauseA: a.id,
+        clauseB: b.id,
+        effectA: a.effect,
+        effectB: b.effect,
+        actor: sharedActors[0] === '*' ? clauseActors(a)[0] : sharedActors[0],
+        action: sharedActions[0] === '*' ? clauseActions(a)[0] : sharedActions[0],
+        docA: a.sourceDoc,
+        fileA: a.sourceDoc,
+        lineA: a.lineRange,
+        quoteA: a.verbatimQuote,
+        docB: b.sourceDoc,
+        fileB: b.sourceDoc,
+        lineB: b.lineRange,
+        quoteB: b.verbatimQuote,
+        triggersA: a.whenControls ?? [],
+        triggersB: b.whenControls ?? [],
+        relation: 'CONFLICTS_WITH',
+        reason: `${a.id} (${a.effect}) conflicts with ${b.id} (${b.effect}) for (${sharedActors[0]} -> ${sharedActions[0]}) with no OVERRIDES edge.`,
+      });
     }
   }
 
   for (const e of edges) {
     if (e.type === 'CONFLICTS_WITH') {
+      const a = clauseMap.get(e.from);
+      const b = clauseMap.get(e.to);
       unresolvedContradictions.push({
         clauseA: e.from,
         clauseB: e.to,
+        effectA: a?.effect || 'ALLOW',
+        effectB: b?.effect || 'DENY',
+        actor: a ? clauseActors(a)[0] : 'Actor',
+        action: a ? clauseActions(a)[0] : 'Action',
+        triggersA: a?.whenControls ?? [],
+        triggersB: b?.whenControls ?? [],
         relation: 'CONFLICTS_WITH',
         reason: e.label || `${e.from} conflicts with ${e.to}`,
       });
@@ -313,9 +425,16 @@ export function auditPolicyConflicts(clauses, edges, limit = 10) {
   for (const e of edges) {
     if (e.type === 'EXEMPTS') {
       const src = clauseMap.get(e.from);
+      const base = clauseMap.get(e.to);
       if (src && (!src.requiredControls || src.requiredControls.length === 0)) {
         unguardedExemptions.push({
           clauseId: src.id,
+          exemptClause: src.id,
+          exemptTitle: src.title,
+          baseClause: base?.id || e.to,
+          baseTitle: base?.title || e.to,
+          actor: clauseActors(src)[0] || e.to,
+          impactedControls: base?.requiredControls ?? [],
           edgeId: e.id,
           reason: `${src.id} grants EXEMPTS on ${e.to} without required controls.`,
         });
@@ -336,17 +455,27 @@ export function auditPolicyConflicts(clauses, edges, limit = 10) {
 }
 
 /**
- * Deterministic multi-hop policy & claim contradiction evaluator.
+ * Deterministic multi-hop policy & claim contradiction evaluator with full
+ * deontic graph traversal (TRIGGERED_BY, UNLESS lifting, OVERRIDES chains, EXEMPTS,
+ * circular cycle deadlock detection, and cross-doc precondition conflict checks).
  */
 export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
   const startNs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const activeConditions = new Set(claim.evidenceFlags ?? []);
   const clauseMap = new Map(clauses.map((c) => [c.id, c]));
 
-  const matchingBase = clauses.filter(
-    (c) =>
-      (c.actor === claim.actor || c.actor === '*') &&
-      (c.action === claim.action || c.action === '*'),
-  );
+  const overrideAdj = new Map();
+  for (const e of edges) {
+    if (e.type === 'OVERRIDES') {
+      const list = overrideAdj.get(e.from) ?? [];
+      list.push(e.to);
+      overrideAdj.set(e.from, list);
+    }
+  }
+
+  const matchingBase = clauses
+    .filter((c) => matchesScope(c, claim.actor, claim.action))
+    .sort((a, b) => ((b.priority ?? 50) - (a.priority ?? 50)) || a.id.localeCompare(b.id));
 
   if (matchingBase.length === 0) {
     return {
@@ -354,105 +483,274 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
       verdict: 'AMBIGUOUS_CONFLICT',
       confidenceScore: 40,
       governingClause: null,
+      winningClauses: [],
+      activeClauses: [],
+      liftedClauses: [],
+      inactiveClauses: [],
       tieredClauses: [],
       overrideChain: [],
       requiredControls: [],
       missingControls: ['MAP_POLICY_CLAUSE'],
       minimalSafeguardSet: ['MAP_POLICY_CLAUSE'],
       controlOwners: [],
+      blindSpots: [`No explicit coverage in graph for (${claim.actor}, ${claim.action}).`],
+      cycles: [],
+      summary: `No policy clauses govern actor '${claim.actor}' performing '${claim.action}'.`,
       latencyMs: 1,
     };
   }
 
-  // Check if unresolved contradiction blocks deterministic choice
-  const conflicts = auditPolicyConflicts(matchingBase, edges, 10);
-  const directConflict = conflicts.unresolvedContradictions.find(
-    (c) =>
-      matchingBase.some((m) => m.id === c.clauseA) &&
-      matchingBase.some((m) => m.id === c.clauseB),
-  );
-
-  let current = matchingBase[0];
-  const visited = new Set([current.id]);
-  const tieredClauses = [{ ...current, tier: 1 }];
-  const overrideChain = [
-    {
-      fromId: claim.issueKey,
-      toId: current.id,
-      relation: 'GOVERNS',
-      verbatimQuote: current.verbatimQuote,
-      sourceRef: `${current.sourceDoc}:${current.lineRange}`,
-    },
-  ];
-
-  for (let depth = 0; depth < 6; depth++) {
-    const incoming = edges.find(
-      (e) =>
-        (e.type === 'OVERRIDES' || e.type === 'UNLESS') &&
-        e.to === current.id &&
-        !visited.has(e.from),
-    );
-    if (!incoming) break;
-    const overriding = clauseMap.get(incoming.from);
-    if (!overriding) break;
-    visited.add(overriding.id);
-    tieredClauses.push({ ...overriding, tier: depth + 2 });
-    overrideChain.push({
-      fromId: overriding.id,
-      toId: current.id,
-      relation: incoming.type,
-      verbatimQuote: overriding.verbatimQuote,
-      sourceRef: `${overriding.sourceDoc}:${overriding.lineRange}`,
-    });
-    current = overriding;
+  // Step 1: Separate clauses whose TRIGGERED_BY (when) conditions are met vs unmet
+  const activeClauses = [];
+  const inactiveClauses = [];
+  for (const c of matchingBase) {
+    const trig = new Set([
+      ...(c.whenControls ?? []),
+      ...edges.filter((e) => e.from === c.id && e.type === 'TRIGGERED_BY').map((e) => e.to),
+    ]);
+    const missingTriggers = Array.from(trig).filter((t) => !activeConditions.has(t));
+    if (missingTriggers.length === 0) {
+      activeClauses.push(c);
+    } else {
+      inactiveClauses.push({ ...c, missingTriggers });
+    }
   }
 
-  // Include REQUIRES outgoing edges
-  const reqSet = new Set(current.requiredControls ?? []);
-  for (const e of edges) {
-    if (e.from === current.id && e.type === 'REQUIRES') {
-      const target = clauseMap.get(e.to);
-      if (target) {
-        for (const ctrl of target.requiredControls ?? []) reqSet.add(ctrl);
+  const activeIds = new Set(activeClauses.map((c) => c.id));
+  const activeCycles = findOverrideCycles(activeClauses, overrideAdj, activeIds);
+
+  // Step 2: Disarm any active DENY clause whose UNLESS escape hatch is fully satisfied
+  const liftedClauses = [];
+  const effectiveClauses = [];
+  for (const c of activeClauses) {
+    const unlessList = Array.from(new Set([
+      ...(c.unlessControls ?? []),
+      ...edges
+        .filter((e) => e.from === c.id && e.type === 'UNLESS' && !clauseMap.has(e.to))
+        .map((e) => e.to),
+    ]));
+    if (c.effect === 'DENY' && unlessList.length > 0 && unlessList.every((u) => activeConditions.has(u))) {
+      liftedClauses.push(c);
+    } else {
+      effectiveClauses.push(c);
+    }
+  }
+
+  const effectiveIds = new Set(effectiveClauses.map((c) => c.id));
+  const liftedIds = new Set(liftedClauses.map((c) => c.id));
+
+  // Step 3: Build OVERRIDES chains among effective clauses
+  const supersededIds = new Set();
+  const overrideChain = [];
+  for (const c of effectiveClauses) {
+    for (const e of edges) {
+      if (e.from === c.id && e.type === 'OVERRIDES' && (effectiveIds.has(e.to) || liftedIds.has(e.to))) {
+        const target = clauseMap.get(e.to);
+        supersededIds.add(e.to);
         overrideChain.push({
-          fromId: current.id,
-          toId: target.id,
-          relation: 'REQUIRES',
-          verbatimQuote: target.verbatimQuote,
-          sourceRef: `${target.sourceDoc}:${target.lineRange}`,
+          fromId: c.id,
+          toId: e.to,
+          relation: 'OVERRIDES',
+          reason: e.label || '',
+          verbatimQuote: c.verbatimQuote,
+          sourceRef: `${c.sourceDoc}:${c.lineRange}`,
+          targetRef: target ? `${target.sourceDoc}:${target.lineRange}` : '',
+        });
+      }
+    }
+  }
+  for (const lc of liftedClauses) {
+    for (const e of edges) {
+      if (e.from === lc.id && e.type === 'OVERRIDES') {
+        const target = clauseMap.get(e.to);
+        overrideChain.push({
+          fromId: lc.id,
+          toId: e.to,
+          relation: 'OVERRIDES',
+          reason: `Exception satisfied (${(lc.unlessControls ?? []).join(', ')}): prohibition lifted`,
+          verbatimQuote: lc.verbatimQuote,
+          sourceRef: `${lc.sourceDoc}:${lc.lineRange}`,
+          targetRef: target ? `${target.sourceDoc}:${target.lineRange}` : '',
         });
       }
     }
   }
 
-  const requiredControls = Array.from(reqSet);
-  const missingControls = solveMinimalSafeguardSet(requiredControls, claim.evidenceFlags);
-  const satRatio =
-    requiredControls.length === 0
-      ? 1
-      : (requiredControls.length - missingControls.length) / requiredControls.length;
-  const hasSignoff =
-    (claim.evidenceFlags ?? []).includes('CISO_SIGNOFF') ||
-    requiredControls.length === 0;
+  const surviving = effectiveClauses.filter((c) => !supersededIds.has(c.id));
+  const blindSpots = [];
 
-  const confidenceScore = directConflict
-    ? 52
-    : Math.round(35 + (overrideChain.length > 1 ? 25 : 22) + 25 * satRatio + (hasSignoff ? 15 : 5));
+  if (inactiveClauses.length > 0) {
+    blindSpots.push(
+      `${inactiveClauses.length} clause(s) did not trigger due to inactive context flags: ` +
+        inactiveClauses.map((c) => `${c.id} (needs ${c.missingTriggers.join(', ')})`).join(', '),
+    );
+  }
 
   let verdict = 'ALLOWED';
-  if (directConflict || conflicts.circularOverrides.length > 0) {
+  let summary = '';
+  let winningClauses = [];
+  let missingControls = [];
+  let requiredControls = [];
+
+  if (activeCycles.length > 0) {
     verdict = 'AMBIGUOUS_CONFLICT';
-  } else if (missingControls.length > 0 || (current.effect === 'DENY' && missingControls.length > 0)) {
-    verdict = 'DENIED';
+    const loopStr = activeCycles[0].cycle.join(' -> ');
+    summary = `Circular override deadlock detected across clauses: ${loopStr}.`;
+    blindSpots.push(`Circular OVERRIDES loop prevents deterministic precedence: ${loopStr}.`);
+    winningClauses = surviving.length ? surviving : activeClauses;
+  } else if (surviving.length === 0 && liftedClauses.length > 0) {
+    verdict = 'ALLOWED';
+    const lifted = liftedClauses[0];
+    winningClauses = liftedClauses;
+    summary = `Exception satisfied (${(lifted.unlessControls ?? []).join(', ')}); prohibition in [${lifted.id}] (${lifted.sourceDoc} ${lifted.lineRange}) lifted.`;
+  } else if (surviving.length === 0) {
+    verdict = 'NO_MATCH';
+    winningClauses = [];
+    summary = 'All matching clauses had unmet trigger conditions.';
+  } else {
+    const denies = surviving.filter((c) => c.effect === 'DENY');
+    const allows = surviving.filter((c) => c.effect === 'ALLOW' || c.effect === 'REQUIRE');
+
+    if (denies.length > 0 && allows.length > 0) {
+      verdict = 'AMBIGUOUS_CONFLICT';
+      winningClauses = surviving;
+      const cNames = surviving.map((c) => c.id).join(', ');
+      summary = `Unresolved cross-document conflict between active clauses (${cNames}) for (${claim.actor}, ${claim.action}) with no OVERRIDES precedence edge.`;
+      blindSpots.push('Conflicting clauses exist across documents without an explicit OVERRIDES relationship.');
+    } else if (denies.length > 0) {
+      const topDeny = denies[0];
+      const reqSet = new Set();
+      denies.forEach((d) => {
+        (d.requiredControls ?? []).forEach((r) => reqSet.add(r));
+        edges
+          .filter((e) => e.from === d.id && e.type === 'REQUIRES')
+          .forEach((e) => {
+            const tgt = clauseMap.get(e.to);
+            if (tgt) (tgt.requiredControls ?? []).forEach((r) => reqSet.add(r));
+            else reqSet.add(e.to);
+          });
+      });
+      requiredControls = Array.from(reqSet);
+      const missingReq = solveMinimalSafeguardSet(requiredControls, claim.evidenceFlags);
+      const missingUnless = Array.from(
+        new Set(denies.flatMap((d) => d.unlessControls ?? [])),
+      ).filter((u) => !activeConditions.has(u));
+
+      winningClauses = denies;
+      if (requiredControls.length === 0) {
+        // Pure deontic DENY (unconditional ban, or conditional only via UNLESS)
+        verdict = 'DENIED';
+        missingControls = missingUnless;
+        const unlessNote = missingUnless.length
+          ? ` (unless ${missingUnless.join(', ')} is satisfied)`
+          : '';
+        summary = `Blocked by [${topDeny.id}] (${topDeny.sourceDoc} ${topDeny.lineRange}): ${topDeny.title}${unlessNote}.`;
+      } else if (missingReq.length > 0) {
+        verdict = 'DENIED';
+        missingControls = missingReq;
+        summary = `Blocked by [${topDeny.id}] (${topDeny.sourceDoc} ${topDeny.lineRange}); missing safeguard(s): ${missingReq.join(', ')}.`;
+      } else {
+        verdict = 'ALLOWED';
+        missingControls = [];
+        summary = `Permitted under [${topDeny.id}] (${topDeny.sourceDoc} ${topDeny.lineRange}); all required controls verified.`;
+      }
+    } else {
+      // ALLOW / REQUIRE winning clause(s)
+      const getReqs = (c) => {
+        const s = new Set(c.requiredControls ?? []);
+        edges
+          .filter((e) => e.from === c.id && e.type === 'REQUIRES')
+          .forEach((e) => {
+            const tgt = clauseMap.get(e.to);
+            if (tgt) (tgt.requiredControls ?? []).forEach((r) => s.add(r));
+            else s.add(e.to);
+          });
+        return Array.from(s);
+      };
+
+      const satisfiedAllows = allows.filter((c) => getReqs(c).every((r) => activeConditions.has(r)));
+      const unsatisfiedAllows = allows.filter((c) => !getReqs(c).every((r) => activeConditions.has(r)));
+      requiredControls = Array.from(new Set(allows.flatMap(getReqs)));
+      missingControls = solveMinimalSafeguardSet(requiredControls, claim.evidenceFlags);
+      winningClauses = allows;
+
+      if (satisfiedAllows.length > 0 && unsatisfiedAllows.length > 0) {
+        verdict = 'AMBIGUOUS_CONFLICT';
+        summary = `Cross-document precondition conflict: [${satisfiedAllows[0].id}] permits the action, while [${unsatisfiedAllows[0].id}] still requires ${missingControls.join(', ')}.`;
+        blindSpots.push('Two active ALLOW/REQUIRE clauses impose different mandatory conditions without an OVERRIDES edge.');
+      } else if (missingControls.length > 0) {
+        verdict = 'DENIED';
+        summary = `Conditional permission [${allows[0].id}] cannot be granted; missing required condition(s): ${missingControls.join(', ')}.`;
+      } else {
+        verdict = 'ALLOWED';
+        summary = `Permitted under [${allows[0].id}] (${allows[0].sourceDoc} ${allows[0].lineRange}).`;
+        const unguarded = allows.find(
+          (c) =>
+            ((c.exempts ?? []).includes(claim.actor) ||
+              edges.some((e) => e.from === c.id && e.type === 'EXEMPTS')) &&
+            (c.requiredControls ?? []).length === 0,
+        );
+        if (unguarded) {
+          blindSpots.push(
+            `[${unguarded.id}] grants an actor exemption without dual-control/CISO sign-off.`,
+          );
+        }
+      }
+    }
   }
+
+  const governingClause = winningClauses[0] ?? activeClauses[0] ?? null;
+
+  // Build tieredClauses ordered from overridden leaf (tier 1) -> overriding governor (tier N)
+  const tierMap = new Map();
+  const supersededList = activeClauses.filter((c) => supersededIds.has(c.id));
+  supersededList.forEach((c) => tierMap.set(c.id, 1));
+  overrideChain.forEach((hop) => {
+    const baseTier = tierMap.get(hop.toId) || 1;
+    tierMap.set(hop.fromId, Math.max(tierMap.get(hop.fromId) || 1, baseTier + 1));
+  });
+  const tieredClauses = activeClauses
+    .map((c) => ({ ...c, tier: tierMap.get(c.id) || 1 }))
+    .sort((a, b) => a.tier - b.tier || (a.priority ?? 50) - (b.priority ?? 50));
+
+  // Ensure overrideChain begins with GOVERNS edge for backward compatibility with UI/citation checks
+  const fullChain = governingClause
+    ? [
+        {
+          fromId: claim.issueKey,
+          toId: governingClause.id,
+          relation: 'GOVERNS',
+          verbatimQuote: governingClause.verbatimQuote,
+          sourceRef: `${governingClause.sourceDoc}:${governingClause.lineRange}`,
+        },
+        ...overrideChain,
+      ]
+    : overrideChain;
+
+  const satRatio =
+    requiredControls.length === 0
+      ? verdict === 'ALLOWED'
+        ? 1
+        : 0
+      : Math.max(0, (requiredControls.length - missingControls.length) / requiredControls.length);
+  const hasSignoff =
+    activeConditions.has('CISO_SIGNOFF') ||
+    (requiredControls.length === 0 && verdict === 'ALLOWED');
+
+  const confidenceScore =
+    verdict === 'AMBIGUOUS_CONFLICT'
+      ? 52
+      : verdict === 'NO_MATCH'
+        ? 40
+        : Math.round(35 + (overrideChain.length > 0 ? 25 : 22) + 25 * satRatio + (hasSignoff ? 15 : 5));
 
   const controlOwners = missingControls.map((ctrl) => ({
     ...(TEAMWORK_OWNER_MAP[ctrl] ?? {
       control: ctrl,
-      ownerName: current.ownerName,
+      ownerName: governingClause?.ownerName || 'Compliance Owner',
       role: 'Policy Owner',
-      team: current.ownerTeam,
-      confluencePage: current.sourceDoc,
+      team: governingClause?.ownerTeam || 'Risk & Governance',
+      confluencePage: governingClause?.sourceDoc || 'Policy Document',
     }),
     ...(extraOwners[ctrl] ?? {}),
   }));
@@ -463,14 +761,21 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
   return {
     issueKey: claim.issueKey,
     verdict,
+    summary,
     confidenceScore,
-    governingClause: current,
+    governingClause,
+    winningClauses,
+    activeClauses,
+    liftedClauses,
+    inactiveClauses,
     tieredClauses,
-    overrideChain,
+    overrideChain: fullChain,
     requiredControls,
     missingControls,
     minimalSafeguardSet: missingControls,
     controlOwners,
+    blindSpots,
+    cycles: activeCycles.map((c) => c.cycle),
     latencyMs,
   };
 }
@@ -481,13 +786,38 @@ export function traceOverrides(clauseId, clauses, edges) {
   return { clauseId, clause, relatedEdges };
 }
 
+export function controlBlastRadius(controlCode, clauses, edges) {
+  const startNs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const affectedClauses = clauses
+    .filter(
+      (c) =>
+        (c.controls ?? []).includes(controlCode) ||
+        (c.requiredControls ?? []).includes(controlCode),
+    )
+    .map((c) => ({
+      control: controlCode,
+      clause_id: c.id,
+      title: c.title,
+      effect: c.effect,
+      file_name: c.sourceDoc,
+      line_ref: c.lineRange,
+      actors: clauseActors(c),
+      actions: clauseActions(c),
+      override_neighbors: edges
+        .filter((e) => e.type === 'OVERRIDES' && (e.from === c.id || e.to === c.id))
+        .map((e) => (e.from === c.id ? e.to : e.from)),
+    }));
+  const endNs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return {
+    control: controlCode,
+    affected_clauses: affectedClauses,
+    latency_ms: Math.max(1, Math.round(endNs - startNs)),
+  };
+}
+
 export function compareFlatRagVsGraph(claim, clauses, edges) {
   const base =
-    clauses.find(
-      (c) =>
-        (c.actor === claim.actor || c.actor === '*') &&
-        (c.action === claim.action || c.action === '*'),
-    ) ?? null;
+    clauses.find((c) => matchesScope(c, claim.actor, claim.action)) ?? null;
   const graphRes = evaluateClaim(claim, clauses, edges);
   const active = new Set(claim.evidenceFlags ?? []);
   const flatMissing = (base?.requiredControls ?? []).filter((r) => !active.has(r));
