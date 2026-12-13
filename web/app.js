@@ -1565,7 +1565,7 @@ function updateSidePanels(res, cmp = null) {
       <pre class="fv-cypher-pre">${esc(res.cypher || "// No Cypher trace")}</pre>
     </div>
     <div class="fv-drop-foot">
-      <button class="mini-btn" id="btn-fv-copy-cy" type="button" style="padding:4px 10px">Copy Cypher</button>
+      <button class="mini-btn" id="btn-fv-copy-cy" type="button" style="padding:4px 10px">Copy Trace</button>
       <button class="fv-ev-btn" id="btn-fv-full-judge" type="button">Judge Proof →</button>
     </div>
   `;
@@ -1589,7 +1589,7 @@ function updateSidePanels(res, cmp = null) {
         },
         {
           value: "cypher",
-          label: "Cypher",
+          label: "Trace",
           meta: `${res.latency_ms}ms`,
           icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
         },
