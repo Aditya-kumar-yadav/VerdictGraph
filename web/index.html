@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VerdictGraph — Build with Context. Ship with Confidence.</title>
+  <link rel="stylesheet" href="./styles.css?v=2026" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <button id="btn-brand-home" class="brand-home" type="button" title="Return to Start / Upload (+) view">
+        <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+          <circle cx="12" cy="12" r="9" opacity="0.35" />
+          <circle cx="12" cy="12" r="4.5" />
+          <circle cx="12" cy="3" r="1.4" fill="currentColor" stroke="none" />
+        </svg>
+        <span class="brand-name">VerdictGraph</span>
+      </button>
+
+      <!-- LOADED DOCUMENTS DROPDOWN -->
+      <div class="nav-dd" id="dd-docs">
+        <button class="mono-pill dd-trigger" id="store-badge" type="button">
+          <span class="status-dot"></span>
+          <span id="store-badge-text">Teamwork Graph</span>
+          <svg class="ic-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="dd-menu doc-dd-menu" style="width:304px">
+          <div class="doc-dd-search">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="doc-filter-input" type="text" placeholder="Filter policies…" autocomplete="off" />
+          </div>
+          <div class="dd-caption" style="padding:6px 8px 4px 8px">Active Atlassian Forge Store · Confluence + Jira</div>
+          <div id="doc-list" class="doc-row-list"></div>
+          <div class="doc-dd-foot">
+            <button id="btn-dd-upload" class="dd-foot-btn" type="button">+ Add Policy</button>
+            <button id="btn-reset-samples" class="mini-btn" type="button" style="padding:3px 9px;font-size:10.5px">Reset</button>
+          </div>
+          <div id="doc-hover-card" class="doc-hover-card hidden"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- UPLOADED FILE FOLDER PILL (TOP CENTER, NO CLOSE BUTTON — ONLY VIEW & CHANGE) -->
+    <div id="uploaded-pill" class="uploaded-pill hidden">
+      <div class="upill-left" id="btn-preview-uploaded" title="Click to preview uploaded file">
+        <div id="upill-thumb" class="upill-thumb">
+          <svg class="folder-svg" viewBox="0 0 36 30" fill="none">
+            <path d="M2 6C2 3.79086 3.79086 2 6 2H13.2C14.1 2 14.96 2.42 15.52 3.13L17.4 5.5H30C32.2091 5.5 34 7.29086 34 9.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V6Z" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="1.2"/>
+            <rect x="6" y="7" width="12" height="9" rx="1.8" transform="rotate(-5 6 7)" fill="#ffffff"/>
+            <rect x="17" y="6.5" width="12" height="9" rx="1.8" transform="rotate(4 17 6.5)" fill="#f8fafc"/>
+            <path d="M2 11.5C2 10.1193 3.11929 9 4.5 9H31.5C32.8807 9 34 10.1193 34 11.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V11.5Z" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+          </svg>
+        </div>
+        <div class="upill-meta">
+          <strong id="upill-name">policy.pdf</strong>
+          <small id="upill-sub">0 rules compiled</small>
+        </div>
+      </div>
+      <div class="upill-actions">
+        <button id="btn-view-uploaded" class="upill-btn" type="button">View</button>
+        <button id="btn-change-uploaded" class="upill-btn upill-btn-white" type="button">Change</button>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <!-- SCENARIOS HOVER DROPDOWN -->
+      <div class="nav-dd" id="dd-scenarios">
+        <button class="top-btn dd-trigger" type="button">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span id="dd-scenario-label">Scenarios</span>
+          <svg class="ic-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="dd-menu dd-menu-right">
+          <div class="dd-caption">Flat RAG vs. VerdictGraph Multi-Hop</div>
+          <button class="dd-item preset-pill" data-trap="trap1">
+            <span class="dd-row"><strong>CLM-101 · HIPAA Override</strong><span class="dd-tag t-amber">3-hop</span></span>
+            <small>HIPAA §9.3 overrides Claims Auto-Approval §4.1</small>
+          </button>
+          <button class="dd-item preset-pill" data-trap="trap2">
+            <span class="dd-row"><strong>FIN-204 · PCI Ledger Gate</strong><span class="dd-tag t-red">Override</span></span>
+            <small>PCI-DSS §7.1 overrides FinTech Release SOP §2.4</small>
+          </button>
+          <button class="dd-item preset-pill" data-trap="trap3">
+            <span class="dd-row"><strong>Contractor · EU PII Ban</strong><span class="dd-tag t-red">Denied</span></span>
+            <small>Vendor SLA §3.2 blocks EU PII without DPA &amp; CISO</small>
+          </button>
+          <button class="dd-item preset-pill" data-trap="trap4">
+            <span class="dd-row"><strong>FTE · Anonymized Grant</strong><span class="dd-tag t-green">Allowed</span></span>
+            <small>InfoSec §1.5 permits FTE analytics with PHI_REDACTED</small>
+          </button>
+        </div>
+      </div>
+
+      <button id="btn-sync-confluence" class="top-btn" type="button" title="Auto-ingest live policies from Confluence pages">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        <span>Sync Confluence</span>
+      </button>
+
+      <button id="btn-seed-demo" class="top-btn" type="button" title="Seed Demo Jira Claim (CLM-101) &amp; Confluence Policy">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>
+        <span>Seed Demo</span>
+      </button>
+
+      <button id="btn-ultimate-workspace" class="ultimate-btn" type="button" title="Open Workspace: Evidence, All Clashes, Docs &amp; Rules, Judge Proof (Ctrl+K)">
+        <span class="ult-shine" aria-hidden="true"></span>
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>Workspace</span>
+        <span class="ult-kbd">⌘K</span>
+      </button>
+
+      <a
+        id="btn-github-specular"
+        class="specular-btn"
+        href="https://github.com/Aditya-kumar-yadav/VerdictGraph"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Open VerdictGraph on GitHub"
+      >
+        <span class="spec-tint" aria-hidden="true"></span>
+        <span class="spec-rim" aria-hidden="true"></span>
+        <span class="spec-content">
+          <svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11.03 11.03 0 0 1 5.76 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+          </svg>
+          <span>GitHub</span>
+        </span>
+      </a>
+    </div>
+  </header>
+
+  <!-- FULL-WIDTH CANVAS (NO SIDEBAR) -->
+  <main class="shell-full">
+    <section id="canvas-viewport" class="viewport">
+      <div id="empty-canvas" class="empty-canvas">
+        <div class="empty-card">
+          <button id="btn-hero-plus" class="hero-plus-btn" type="button" title="Add PDF, policy file, or image">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+          </button>
+          <h3>Add Policy, PDF, or Contract</h3>
+          <p>Click + to upload a file, tap Solver on the right edge, or choose a scenario in the top bar.</p>
+          <div class="empty-actions">
+            <button id="btn-empty-upload" class="ask-btn" style="width:auto;margin:0;padding:8px 16px">Upload File</button>
+            <button id="btn-empty-demo" class="mini-btn" style="padding:8px 16px">Run Sample Trace</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="floating-verdict" class="float-verdict hidden"></div>
+
+      <div class="float-controls">
+        <button id="btn-float-add" class="fc-add" type="button" title="Upload PDF, image, or policy">+ Add</button>
+        <button id="btn-clear-canvas" title="Return to Start (+) view">Clear</button>
+        <button id="btn-zoom-out" title="Zoom out">−</button>
+        <button id="btn-fit" title="Fit graph">Fit</button>
+        <button id="btn-zoom-in" title="Zoom in">+</button>
+      </div>
+
+      <!-- BOTTOM-RIGHT FLOATING CHATBOT LAUNCHER -->
+      <aside id="edge-dock" class="edge-dock" aria-label="AI Policy Solver">
+        <div id="bot-cache-bubble" class="bot-cache-bubble hidden" role="status" aria-live="polite">
+          <div class="bot-bubble-title">Oh, I have seen this before!</div>
+          <div id="bot-cache-meta" class="bot-bubble-meta">SHA-256 Cache Hit · Skipping LLM</div>
+        </div>
+        <button id="dock-chat" class="dock-node" type="button" title="Open VerdictGraph Solver">
+          <span class="solver-orb solver-orb-dock" aria-hidden="true">
+            <i class="ai-eye"></i><i class="ai-eye"></i>
+            <span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </span>
+        </button>
+      </aside>
+
+      <!-- RIGHT-SIDE FLOATING AI SOLVER BOX (INSPIRED BY DARK AGENT PLAYGROUND) -->
+      <aside id="ai-chat-panel" class="ai-chat-panel" aria-label="VerdictGraph AI Solver">
+        <div class="solver-card">
+          <div class="solver-head">
+            <div class="solver-head-left">
+              <span class="solver-orb" aria-hidden="true"><i class="ai-eye"></i><i class="ai-eye"></i></span>
+              <div class="solver-titles">
+                <strong>VerdictGraph Solver</strong>
+                <span id="solver-sub">Teamwork Graph · rovo:mcp</span>
+              </div>
+            </div>
+            <div class="solver-head-actions">
+              <button id="btn-chat-key" class="cap-icon-btn" type="button" title="Set BYO API Key (Gemini / DeepSeek / OpenAI)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+              </button>
+              <button id="btn-chat-clear" class="cap-icon-btn" type="button" title="Reset conversation">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+              </button>
+              <button id="btn-chat-close" class="cap-icon-btn" type="button" title="Minimize to edge">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="chat-key-pop" class="chat-key-pop hidden">
+            <div class="chat-key-row">
+              <span class="chat-key-lbl">BYO API Key</span>
+              <span id="chat-key-badge" class="chat-key-badge">Zero-key / Server default</span>
+            </div>
+            <div class="chat-key-form">
+              <input id="chat-key-input" type="password" placeholder="Paste Gemini (AIza…), DeepSeek (bx-…), or OpenAI (sk-…)" autocomplete="off" />
+              <button id="btn-chat-key-save" class="mini-btn" type="button">Save</button>
+              <button id="btn-chat-key-clear" class="mini-btn ghost" type="button">Clear</button>
+            </div>
+          </div>
+
+          <div id="chat-messages" class="chat-messages">
+            <div id="chat-welcome" class="chat-welcome">
+              <div class="solver-orb solver-orb-lg" aria-hidden="true"><i class="ai-eye"></i><i class="ai-eye"></i></div>
+              <h4>What rule should we trace?</h4>
+              <p>Ask permission checks, inspect conflicts across uploaded PDFs, or test missing safeguards.</p>
+              <div id="chat-welcome-chips" class="chat-welcome-chips"></div>
+            </div>
+          </div>
+
+          <div id="chat-presets-pop" class="chat-presets-pop hidden"></div>
+
+          <form id="chat-inline-form" class="solver-composer">
+            <input id="chat-inline-input" type="text" placeholder="Ask the solver..." autocomplete="off" />
+            <div class="composer-actions">
+              <button id="btn-cap-files" class="cap-file-pill" type="button" title="Browse compiled policy files">4 files</button>
+              <button id="btn-chat-presets" class="cap-icon-btn" type="button" title="Suggested questions">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+              </button>
+              <button id="btn-chat-attach" class="cap-icon-btn" type="button" title="Attach PDF, image, or policy">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </button>
+              <button class="cap-send-circle" type="submit" title="Send">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+              </button>
+            </div>
+          </form>
+        </div>
+      </aside>
+
+      <div class="float-legend">
+        <span><i class="w-line w-solid"></i>Rule Flow</span>
+        <span><i class="w-line w-dash"></i>Cause / Override</span>
+        <span><i class="w-line w-dots"></i>Denied / Conflict</span>
+      </div>
+
+      <div id="world-pan" class="world-pan">
+        <div id="world" class="world">
+          <div id="lanes-layer" class="lanes-layer"></div>
+          <svg id="wires-svg" class="wires-svg"></svg>
+          <div id="nodes-layer" class="nodes-layer"></div>
+        </div>
+      </div>
+
+      <div id="wire-tip" class="wire-tip hidden"></div>
+    </section>
+  </main>
+
+  <!-- CENTERED INSPECTOR WORKSPACE: EVIDENCE / ALL CLASHES / DOCS / JUDGE PROOF -->
+  <div id="drawer" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="center-panel">
+      <aside class="cp-rail">
+        <div class="cp-rail-top">
+          <div class="cp-ws-badge">
+            <span class="cp-ws-mark">V</span>
+            <span>VerdictGraph</span>
+          </div>
+        </div>
+
+        <nav class="drawer-tabs" aria-label="Inspector sections">
+          <button class="d-tab active" data-dtab="inspect" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span>Evidence</span>
+          </button>
+          <button class="d-tab" data-dtab="audit" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
+            <span>All Clashes</span>
+          </button>
+          <button class="d-tab" data-dtab="docs" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span>Docs &amp; Rules</span>
+          </button>
+          <button class="d-tab" data-dtab="judge" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>Judge Proof</span>
+          </button>
+        </nav>
+
+        <div class="cp-rail-group">
+          <div class="cp-rail-label">Sources ›</div>
+          <div id="cp-rail-sources" class="cp-rail-list"></div>
+        </div>
+
+        <button id="btn-lineage-judge" class="cp-rail-ext" type="button" style="width:100%;background:transparent;border:none;cursor:pointer;text-align:left">
+          <span>Benchmark Proof</span>
+          <span>→</span>
+        </button>
+      </aside>
+
+      <div class="cp-main">
+        <div class="cp-head">
+          <div class="cp-head-title">
+            <h3 id="cp-stage-title">Evidence</h3>
+            <span id="cp-stage-sub" class="mono-sm">Line-level citations for the active path</span>
+          </div>
+          <div class="cp-head-actions">
+            <button id="btn-post-jira" class="cp-export-btn" type="button" title="Post formatted ADF compliance verdict comment to active Jira issue">
+              <span>Post to Jira</span>
+            </button>
+            <button id="btn-create-subtask" class="cp-export-btn" type="button" title="Create remediation sub-task assigned to Teamwork Graph owner">
+              <span>+ Sub-Task</span>
+            </button>
+            <button id="btn-export-audit" class="cp-export-btn" type="button" title="Download Markdown Compliance Audit Report">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Export Audit</span>
+            </button>
+            <button id="btn-close-drawer" class="cp-close-inline" type="button" title="Close">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="cp-body">
+          <div id="dtab-inspect" class="d-pane active">
+            <div id="sidebar-evidence" class="cp-list">
+              <span class="mono-sm">Run a check or click any clause node to inspect line-level quotes.</span>
+            </div>
+          </div>
+          <div id="dtab-audit" class="d-pane"></div>
+          <div id="dtab-docs" class="d-pane"></div>
+          <div id="dtab-judge" class="d-pane">
+            <div id="judge-split-inspector" class="cp-card judge-split-wrap"></div>
+            <div class="judge-grid" style="margin-top:12px">
+              <div id="benchmark-box" class="cp-card"></div>
+              <div class="cp-card">
+                <div class="cypher-bar" style="margin-top:0">
+                  <strong>VerdictGraph Multi-Hop Trace</strong>
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span id="cypher-ms" class="mono-sm"></span>
+                    <button id="btn-copy-cypher" class="mini-btn" type="button">Copy</button>
+                  </div>
+                </div>
+                <pre id="cypher-box" class="cypher-pre"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- UNIFIED MULTI-FILE UPLOAD / PASTE MODAL -->
+  <div id="upload-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="up-shell">
+      <div id="modal-input-view" class="up-stage">
+        <div class="up-title-block">
+          <button id="btn-close-modal" class="up-close up-close-corner" type="button" title="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+          <h3>Upload Claim or Policy</h3>
+          <p>Drop multiple PDFs, images, or Confluence policies into VerdictGraph (BYO Gemini Vision or zero-key offline).</p>
+          <div class="up-seg up-seg-center">
+            <button id="mode-file-btn" class="up-seg-btn active" type="button">Files</button>
+            <button id="mode-paste-btn" class="up-seg-btn" type="button">Paste</button>
+          </div>
+        </div>
+
+        <div class="up-card">
+          <div id="pane-file">
+            <label id="drop-zone" class="up-dropzone">
+              <input id="file-input" type="file" multiple accept=".pdf,.md,.txt,.json,.png,.jpg,.jpeg,.webp" hidden />
+              <div class="up-box-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+              </div>
+              <strong>Drop your files here or browse</strong>
+              <span>Up to 5 MB · 50 pages max · PDF, PNG, JPG, MD, TXT, JSON</span>
+            </label>
+
+            <div id="upload-queue-wrap" class="up-queue-wrap hidden">
+              <div class="up-queue-head">
+                <span>Uploads</span>
+                <button id="btn-clear-queue" class="up-clear-link" type="button">Clear all</button>
+              </div>
+              <div id="upload-queue-list" class="up-queue-list"></div>
+            </div>
+          </div>
+
+          <div id="pane-paste" class="hidden">
+            <input id="paste-filename" type="text" value="Emergency_Addendum.md" style="margin-bottom:8px" />
+            <textarea id="paste-text" rows="8" placeholder="Paste Markdown clauses or contract text..."></textarea>
+          </div>
+
+          <div id="modal-err" class="up-err hidden"></div>
+        </div>
+
+        <div id="up-footer" class="up-pill-actions">
+          <button id="btn-modal-back" class="up-pill-back" type="button">Back</button>
+          <button id="btn-modal-submit" class="up-pill-next" type="button" disabled>Next</button>
+        </div>
+      </div>
+
+      <div id="modal-loading-view" class="up-loading hidden">
+        <div class="ingest-card">
+          <div class="ingest-top">
+            <div class="ingest-file-left">
+              <div id="load-ext-badge" class="ingest-ext">PDF</div>
+              <div class="ingest-meta">
+                <strong id="load-file-name">policy_pack.pdf</strong>
+                <span id="loading-label">Reading document clauses…</span>
+              </div>
+            </div>
+            <div class="ingest-pct-wrap">
+              <span id="ring-pct" class="ingest-pct">0%</span>
+              <span id="done-circle" class="ingest-done hidden" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </span>
+            </div>
+          </div>
+
+          <div id="load-eq-bars" class="ingest-eq" aria-hidden="true"></div>
+
+          <div class="ingest-stages">
+            <div id="stage-box-parse" class="ingest-stage-pill">
+              <span class="st-k">1 · Ingestion</span>
+              <strong id="orb-stage-parse">Scanning…</strong>
+            </div>
+            <div id="stage-box-vec" class="ingest-stage-pill">
+              <span class="st-k">2 · Embeddings</span>
+              <strong id="orb-stage-vec">Pending</strong>
+            </div>
+            <div id="stage-box-store" class="ingest-stage-pill">
+              <span class="st-k">3 · Forge Store</span>
+              <strong>Teamwork Graph</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FILE PREVIEW MODAL -->
+  <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="up-card" style="width:min(820px,94vw)">
+      <button id="btn-close-preview" class="up-close" type="button" title="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <div class="up-header" style="align-items:center">
+        <div style="display:flex;align-items:center;gap:14px">
+          <svg width="46" height="38" viewBox="0 0 36 30" fill="none" style="flex-shrink:0">
+            <path d="M2 6C2 3.79086 3.79086 2 6 2H13.2C14.1 2 14.96 2.42 15.52 3.13L17.4 5.5H30C32.2091 5.5 34 7.29086 34 9.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V6Z" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="1.2"/>
+            <rect x="6" y="7" width="12" height="9" rx="1.8" transform="rotate(-5 6 7)" fill="#ffffff"/>
+            <rect x="17" y="6.5" width="12" height="9" rx="1.8" transform="rotate(4 17 6.5)" fill="#f8fafc"/>
+            <path d="M2 11.5C2 10.1193 3.11929 9 4.5 9H31.5C32.8807 9 34 10.1193 34 11.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V11.5Z" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+          </svg>
+          <div>
+            <h3 id="prev-title">Uploaded File</h3>
+            <p id="prev-meta">Compiled into VerdictGraph Store</p>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <a id="btn-prev-open-tab" class="mini-btn" href="#" target="_blank" style="text-decoration:none;padding:7px 12px">Open ↗</a>
+          <button id="btn-prev-change" class="up-submit" type="button">Change File</button>
+        </div>
+      </div>
+      <div id="prev-body" class="prev-body"></div>
+    </div>
+  </div>
+
+  <script src="./forge-bridge.js?v=2026"></script>
+  <script src="./app.js?v=2026"></script>
+</body>
+</html>
