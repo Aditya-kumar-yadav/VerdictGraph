@@ -909,6 +909,9 @@ function buildScenarioFlowGraph(res, cmp) {
     });
     return cnt > 0 ? sum / cnt : 9999;
   };
+  const unlessGuardConds = new Set();
+  activeClauses.forEach((c) => (c.unless_conds || []).forEach((u) => unlessGuardConds.add(u)));
+
   const relevantConds = Array.from(condSet).sort((a, b) => avgCondY(a) - avgCondY(b));
   const condX = startClauseX + Math.max(1, sortedTiers.length) * colStepX + 30;
   const condCols = Math.max(1, Math.ceil(relevantConds.length / 5));
@@ -923,6 +926,7 @@ function buildScenarioFlowGraph(res, cmp) {
       (c) => liftedIds.has(c.id) && (c.unless_conds || []).includes(cond)
     );
     const isExceptionResolve = isOn && liftedByThis.length > 0 && res.verdict === "ALLOWED";
+    const isUnlessGuard = unlessGuardConds.has(cond);
     const isCausalCond = isMissingCause || isTriggerCause;
     const condNodeId = `cond-${cond}`;
     nodes.push({
@@ -934,8 +938,8 @@ function buildScenarioFlowGraph(res, cmp) {
       y: 110 + condRow * 144,
       headerIcon: NODE_ICONS.condition,
       headerTitle: cond,
-      badge: isMissingCause ? "MISSING" : isTriggerCause ? "TRIGGER" : isExceptionResolve ? "LIFTED" : "",
-      badgeClass: isCausalCond ? "nb-cause" : isExceptionResolve ? "nb-allow" : "",
+      badge: isMissingCause ? "MISSING" : isTriggerCause ? "TRIGGER" : isExceptionResolve ? "LIFTED" : isUnlessGuard ? (isOn ? "ACTIVE" : "UNLESS") : "",
+      badgeClass: isCausalCond ? "nb-cause" : isExceptionResolve ? "nb-allow" : isUnlessGuard ? (isOn ? "nb-cause" : "nb-doc") : "",
       rows: [
         {
           key: isOn ? "Active" : "Missing",
