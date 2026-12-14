@@ -136,6 +136,70 @@ body.modal-open #ai-chat-panel {
   transform: translateY(-1px);
 }
 
+/* AI Canvas Pilot — Smooth Floating Curved Arrows & Tactile Card Nudge */
+.ai-arrow-stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 95;
+  overflow: visible;
+}
+.ai-swoosh-path {
+  fill: none;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 3px 8px rgba(109, 40, 217, 0.22));
+  transition: opacity 0.32s ease;
+}
+.ai-touch-ring {
+  fill: none;
+  stroke-width: 2.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aiTouchRipple 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes aiTouchRipple {
+  0%   { r: 4px; opacity: 0.95; stroke-width: 3; }
+  100% { r: 28px; opacity: 0; stroke-width: 1; }
+}
+.ai-pilot-badge {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 96;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #ffffff;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.24);
+  transform: translate3d(-9999px, -9999px, 0);
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+  will-change: transform, opacity;
+}
+.ai-pilot-badge.is-emerald {
+  background: #059669;
+  box-shadow: 0 8px 20px rgba(5, 150, 105, 0.28);
+}
+.node-card.ai-card-nudge {
+  animation: aiCardNudge 0.44s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes aiCardNudge {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  35%  { transform: translate3d(6px, -3px, 0) scale(1.022); box-shadow: 0 14px 32px rgba(109, 40, 217, 0.18); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+
 .fc-add {
   color: #ffffff !important;
   font-weight: 600 !important;

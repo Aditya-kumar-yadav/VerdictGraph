@@ -2555,6 +2555,78 @@ function extractFixConditionsFromTurn(data, res) {
   return out;
 }
 
+function getOrCreateAiArrowStage() {
+  let svg = document.getElementById("ai-arrow-stage");
+  if (!svg) {
+    svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.id = "ai-arrow-stage";
+    svg.setAttribute("class", "ai-arrow-stage");
+    svg.innerHTML = `
+      <defs>
+        <marker id="ai-arrow-head-violet" viewBox="0 0 14 14" refX="11" refY="7" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 2 2 L 12 7 L 2 12" fill="none" stroke="#7c3aed" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+        </marker>
+        <marker id="ai-arrow-head-green" viewBox="0 0 14 14" refX="11" refY="7" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 2 2 L 12 7 L 2 12" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+        </marker>
+      </defs>
+    `;
+    document.body.appendChild(svg);
+  }
+  let badge = document.getElementById("ai-pilot-badge");
+  if (!badge) {
+    badge = document.createElement("div");
+    badge.id = "ai-pilot-badge";
+    badge.className = "ai-pilot-badge";
+    badge.style.opacity = "0";
+    document.body.appendChild(badge);
+  }
+  return { svg, badge };
+}
+
+function shootCurvedAiArrow(svg, x1, y1, x2, y2, { color = "#7c3aed", marker = "url(#ai-arrow-head-violet)", curveDir = 1 } = {}) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dist = Math.hypot(dx, dy) || 1;
+  const arch = Math.min(110, Math.max(38, dist * 0.28)) * curveDir;
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  const cx1 = x1 + dx * 0.32 + nx * arch;
+  const cy1 = y1 + dy * 0.32 + ny * arch;
+  const cx2 = x1 + dx * 0.72 + nx * (arch * 0.65);
+  const cy2 = y1 + dy * 0.72 + ny * (arch * 0.65);
+
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("class", "ai-swoosh-path");
+  path.setAttribute("stroke", color);
+  path.setAttribute("marker-end", marker);
+  path.setAttribute("d", `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cx1.toFixed(1)} ${cy1.toFixed(1)}, ${cx2.toFixed(1)} ${cy2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`);
+  svg.appendChild(path);
+
+  const len = path.getTotalLength();
+  path.style.strokeDasharray = `${len}`;
+  path.style.strokeDashoffset = `${len}`;
+  path.getBoundingClientRect();
+  path.style.transition = "stroke-dashoffset 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease";
+  path.style.strokeDashoffset = "0";
+
+  setTimeout(() => {
+    const ring = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    ring.setAttribute("class", "ai-touch-ring");
+    ring.setAttribute("cx", x2.toFixed(1));
+    ring.setAttribute("cy", y2.toFixed(1));
+    ring.setAttribute("r", "4");
+    ring.setAttribute("stroke", color);
+    svg.appendChild(ring);
+    setTimeout(() => ring.remove(), 580);
+  }, 320);
+
+  setTimeout(() => {
+    path.style.opacity = "0";
+    setTimeout(() => path.remove(), 340);
+  }, 950);
+}
+
 async function animateCanvasFix(conds, triggerBtn = null) {
   const list = (conds || []).filter((c) => c && !currentState.conditions.has(c));
   if (!list.length) {
@@ -2568,21 +2640,77 @@ async function animateCanvasFix(conds, triggerBtn = null) {
     triggerBtn.disabled = true;
     triggerBtn.textContent = "⚡ Applying safeguards…";
   }
+
+  const { svg, badge } = getOrCreateAiArrowStage();
+  const startRect = triggerBtn
+    ? triggerBtn.getBoundingClientRect()
+    : (document.getElementById("ai-chat-panel")?.getBoundingClientRect() || { left: window.innerWidth * 0.72, top: window.innerHeight * 0.5, width: 40, height: 24 });
+  let prevX = startRect.left + Math.min(40, startRect.width * 0.3);
+  let prevY = startRect.top + startRect.height * 0.5;
+
+  badge.classList.remove("is-emerald");
+  badge.textContent = "⚡ Enabling safeguards…";
+  badge.style.opacity = "1";
+  badge.style.transform = `translate3d(${Math.round(prevX - 20)}px, ${Math.round(prevY - 32)}px, 0)`;
+
   for (let i = 0; i < list.length; i++) {
     const c = list[i];
+    const condCard = document.querySelector(`.node-card[data-node-id="cond-${CSS.escape(c)}"], .node-card[data-node-id="ctrl-${CSS.escape(c)}"]`)
+      || document.querySelector(`.sw-pill[data-cond="${CSS.escape(c)}"]`)?.closest(".node-card");
+    const swPill = condCard ? (condCard.querySelector(`.sw-pill[data-cond="${CSS.escape(c)}"]`) || condCard) : null;
+
+    if (swPill) {
+      const r = swPill.getBoundingClientRect();
+      const tx = r.left + r.width * 0.5;
+      const ty = r.top + r.height * 0.5;
+      shootCurvedAiArrow(svg, prevX, prevY, tx, ty, {
+        color: "#7c3aed",
+        marker: "url(#ai-arrow-head-violet)",
+        curveDir: i % 2 === 0 ? -1 : 1,
+      });
+      badge.textContent = `⚡ ${c}`;
+      badge.style.transform = `translate3d(${Math.round(tx + 12)}px, ${Math.round(ty - 34)}px, 0)`;
+      await new Promise((res) => setTimeout(res, 360));
+
+      if (condCard) {
+        condCard.classList.remove("ai-card-nudge", "cycle-pulse");
+        void condCard.offsetWidth;
+        condCard.classList.add("ai-card-nudge", "cycle-pulse");
+        setTimeout(() => condCard.classList.remove("ai-card-nudge", "cycle-pulse"), 900);
+      }
+      prevX = tx;
+      prevY = ty;
+    }
+
     currentState.conditions.add(c);
     await evaluateCurrentState();
-    const domNode = document.querySelector(`.node-card[data-id="cond-${CSS.escape(c)}"], .node-card[data-id="ctrl-${CSS.escape(c)}"]`);
-    if (domNode) {
-      domNode.classList.remove("cycle-pulse");
-      void domNode.offsetWidth;
-      domNode.classList.add("cycle-pulse");
-      setTimeout(() => domNode.classList.remove("cycle-pulse"), 1400);
-    }
-    if (i < list.length - 1) {
-      await new Promise((r) => setTimeout(r, 260));
-    }
+    await new Promise((res) => setTimeout(res, 220));
   }
+
+  const verdictCard = document.querySelector('.node-card[data-node-id="out-verdict"]');
+  if (verdictCard) {
+    const vr = verdictCard.getBoundingClientRect();
+    const vx = vr.left + vr.width * 0.45;
+    const vy = vr.top + vr.height * 0.5;
+    shootCurvedAiArrow(svg, prevX, prevY, vx, vy, {
+      color: "#059669",
+      marker: "url(#ai-arrow-head-green)",
+      curveDir: -1,
+    });
+    badge.classList.add("is-emerald");
+    badge.textContent = currentState.lastRes?.verdict === "ALLOWED" ? "✓ Permitted" : "✓ Updated";
+    badge.style.transform = `translate3d(${Math.round(vx + 10)}px, ${Math.round(vy - 36)}px, 0)`;
+    await new Promise((res) => setTimeout(res, 360));
+    verdictCard.classList.remove("ai-card-nudge");
+    void verdictCard.offsetWidth;
+    verdictCard.classList.add("ai-card-nudge");
+    setTimeout(() => verdictCard.classList.remove("ai-card-nudge"), 700);
+  }
+
+  setTimeout(() => {
+    badge.style.opacity = "0";
+  }, 800);
+
   setBotMood("happy", 3400);
   if (triggerBtn) {
     triggerBtn.disabled = false;
