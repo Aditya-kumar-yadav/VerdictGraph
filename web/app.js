@@ -291,17 +291,19 @@ const TRAPS = {
 };
 
 const WIRE_COLORS = {
-  TRIGGER: "#94a3b8",
+  TRIGGER: "#1e293b",
   OVERRIDES: "#d97706",
-  CONFLICTS_WITH: "#ef4444",
-  REQUIRES: "#94a3b8",
+  CONFLICTS_WITH: "#dc2626",
+  REQUIRES: "#1e293b",
+  REQUIRES_GAP: "#334155",
+  NEUTRAL: "#1e293b",
   TRIGGERED_BY: "#d97706",
-  UNLESS: "#94a3b8",
+  UNLESS: "#1e293b",
   EXEMPTS: "#d97706",
   CAUSE: "#d97706",
-  VERDICT_ALLOW: "#10b981",
-  VERDICT_DENY: "#ef4444",
-  VERDICT_CONFLICT: "#f59e0b",
+  VERDICT_ALLOW: "#059669",
+  VERDICT_DENY: "#dc2626",
+  VERDICT_CONFLICT: "#d97706",
 };
 
 let fullGraph = null;
