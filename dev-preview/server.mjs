@@ -144,8 +144,8 @@ async function extractWindowsOcr(buffer, filename = 'img.png') {
   }
 }
 
-async function extractImageOcrText(buffer, sha, filename = 'img.png') {
-  if (sha && state.ocrCache.has(sha)) {
+async function extractImageOcrText(buffer, sha, filename = 'img.png', bypassCache = false) {
+  if (!bypassCache && sha && state.ocrCache.has(sha)) {
     return state.ocrCache.get(sha);
   }
   let cleaned = await extractWindowsOcr(buffer, filename);
@@ -233,9 +233,9 @@ async function renderPdfPagePngWindows(buffer, pageIndex0 = 0) {
   }
 }
 
-async function extractPdfTextWithLayout(buffer, { allowOcr = true, filename = 'document.pdf', sha = '', byoKey = '' } = {}) {
+async function extractPdfTextWithLayout(buffer, { allowOcr = true, filename = 'document.pdf', sha = '', byoKey = '', bypassCache = false } = {}) {
   const cacheKey = sha ? `${sha}:${allowOcr ? 'ocr' : 'dig'}` : '';
-  if (cacheKey && state.pdfCache.has(cacheKey)) {
+  if (!bypassCache && cacheKey && state.pdfCache.has(cacheKey)) {
     return { ...state.pdfCache.get(cacheKey), cached: true };
   }
   try {
@@ -305,9 +305,9 @@ async function extractPdfTextWithLayout(buffer, { allowOcr = true, filename = 'd
   }
 }
 
-async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
+async function processUploadedPayload(filename, buffer, textOverride, byoKey, bypassCache = false) {
   const sha = computeSha256(buffer && buffer.length ? buffer : textOverride || filename);
-  if (state.uploadCache.has(sha)) {
+  if (!bypassCache && state.uploadCache.has(sha)) {
     const cached = state.uploadCache.get(sha);
     return { ...cached, cache_hit: true };
   }
@@ -328,6 +328,7 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
         filename,
         sha,
         byoKey: String(byoKey || ''),
+        bypassCache,
       });
       text = pdfRes.text;
       ocrUsed = pdfRes.ocrUsed;
@@ -344,7 +345,7 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey) {
 
   if (isImage && base64Image) {
     // Run local OCR & Vision LLM in parallel so real-time latency doesn't stack
-    const ocrPromise = extractImageOcrText(buffer, sha, filename);
+    const ocrPromise = extractImageOcrText(buffer, sha, filename, bypassCache);
     const llmPromise = canTryEnvLlm(byoKey)
       ? runLlmWithFastEnvCircuit({ filename, textFallback: '', base64Image, mimeType, byoKey })
       : Promise.resolve(null);
@@ -856,23 +857,26 @@ const server = http.createServer(async (req, res) => {
 
       if (p === '/api/import-policy') {
         const parsedJson = JSON.parse(raw.toString('utf8') || '{}');
+        const bypassCache = req.headers['x-bypass-cache'] === '1' || Boolean(parsedJson.force_recompute);
         const out = await processUploadedPayload(
           parsedJson.filename || 'Emergency_Addendum.md',
           null,
           parsedJson.content || '',
           byoKey,
+          bypassCache,
         );
         return sendJson(res, 200, out);
       }
 
+      const bypassCache = req.headers['x-bypass-cache'] === '1';
       const files = parseMultipartFiles(raw, ct);
       const primary = files[0] || { filename: 'Uploaded_Policy.pdf', buffer: raw };
-      const out = await processUploadedPayload(primary.filename, primary.buffer, '', byoKey);
+      const out = await processUploadedPayload(primary.filename, primary.buffer, '', byoKey, bypassCache);
       if (files.length > 1) {
         const allClauses = [...out.uploaded_doc.clauses];
         const docsMeta = [...out.uploaded_docs];
         for (let i = 1; i < files.length; i++) {
-          const extra = await processUploadedPayload(files[i].filename, files[i].buffer, '', byoKey);
+          const extra = await processUploadedPayload(files[i].filename, files[i].buffer, '', byoKey, bypassCache);
           allClauses.push(...extra.uploaded_doc.clauses);
           docsMeta.push(...extra.uploaded_docs);
         }
@@ -916,7 +920,11 @@ const server = http.createServer(async (req, res) => {
       state.claims = structuredClone(SEED_CLAIMS);
       state.clauses = structuredClone(SEED_CLAUSES);
       state.edges = structuredClone(SEED_EDGES);
-      return sendJson(res, 200, { reset: true, count: state.claims.length });
+      state.uploadCache.clear();
+      state.ocrCache.clear();
+      state.pdfCache.clear();
+      state.envLlmBlockedUntil = 0;
+      return sendJson(res, 200, { reset: true, cacheCleared: true, count: state.claims.length });
     }
 
     const rel = p === '/' ? 'index.html' : p.replace(/^\/(static\/)?/, '');
