@@ -3215,6 +3215,52 @@ function ensureEqBars() {
   }
 }
 
+let _dialAudioCtx = null;
+let _lastDialStepIdx = -1;
+
+function playDialTick(isComplete = false) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!_dialAudioCtx) _dialAudioCtx = new AudioCtx();
+    if (_dialAudioCtx.state === "suspended") _dialAudioCtx.resume().catch(() => {});
+    const now = _dialAudioCtx.currentTime;
+
+    if (isComplete) {
+      // Crisp 2-note ascending completion chime
+      [587.33, 880].forEach((freq, idx) => {
+        const osc = _dialAudioCtx.createOscillator();
+        const gain = _dialAudioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.065);
+        gain.gain.setValueAtTime(0.0001, now + idx * 0.065);
+        gain.gain.exponentialRampToValueAtTime(0.075, now + idx * 0.065 + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.065 + 0.22);
+        osc.connect(gain);
+        gain.connect(_dialAudioCtx.destination);
+        osc.start(now + idx * 0.065);
+        osc.stop(now + idx * 0.065 + 0.24);
+      });
+      return;
+    }
+
+    // Tactile mechanical dial click
+    const osc = _dialAudioCtx.createOscillator();
+    const gain = _dialAudioCtx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(1150, now);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.022);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.026);
+    osc.connect(gain);
+    gain.connect(_dialAudioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.03);
+  } catch {
+    // Audio playback optional
+  }
+}
+
 function setProgressRing(pct, labelText) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   const modal = document.getElementById("upload-modal");
@@ -3241,6 +3287,11 @@ function setProgressRing(pct, labelText) {
   // Map 0..100% smoothly onto the 6 radial spokes (-60deg -> +60deg)
   const stepIdx =
     clamped >= 100 ? 5 : clamped >= 88 ? 4 : clamped >= 65 ? 3 : clamped >= 42 ? 2 : clamped >= 18 ? 1 : 0;
+  if (clamped <= 10) _lastDialStepIdx = -1;
+  if (stepIdx !== _lastDialStepIdx) {
+    _lastDialStepIdx = stepIdx;
+    playDialTick(stepIdx === 5);
+  }
   const spokeAngles = [-60, -36, -12, 12, 36, 60];
   if (rotor) {
     rotor.style.transform = `rotate(${-spokeAngles[stepIdx]}deg)`;
