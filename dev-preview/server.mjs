@@ -65,8 +65,29 @@ const state = {
   uploadCache: new Map(),
   ocrCache: new Map(),
   pdfCache: new Map(),
+  uploadedFiles: new Map(),
   envLlmBlockedUntil: 0,
 };
+
+function guessUploadMime(filename = '') {
+  const low = String(filename).toLowerCase();
+  if (low.endsWith('.pdf')) return 'application/pdf';
+  if (low.endsWith('.png')) return 'image/png';
+  if (low.endsWith('.jpg') || low.endsWith('.jpeg')) return 'image/jpeg';
+  if (low.endsWith('.webp')) return 'image/webp';
+  if (low.endsWith('.json')) return 'application/json; charset=utf-8';
+  if (low.endsWith('.md')) return 'text/markdown; charset=utf-8';
+  return 'text/plain; charset=utf-8';
+}
+
+function saveUploadedFileBuffer(filename, buf) {
+  if (!filename || !buf) return;
+  const buffer = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf), 'utf8');
+  state.uploadedFiles.set(path.basename(filename), {
+    buffer,
+    contentType: guessUploadMime(filename),
+  });
+}
 
 function canTryEnvLlm(byoKey) {
   return Boolean(String(byoKey || '').trim()) || Date.now() >= state.envLlmBlockedUntil;
@@ -836,6 +857,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/prescan-file') {
         const files = parseMultipartFiles(raw, ct);
         const f = files[0] || { filename: 'document.pdf', buffer: raw };
+        saveUploadedFileBuffer(f.filename, f.buffer);
         const sha = computeSha256(f.buffer);
         const llmMode = (canTryEnvLlm(byoKey) && resolveProviderFromKey(byoKey, process.env)) ? 'llm' : 'offline';
         const uploadCacheKey = `${sha}:${llmMode}`;
@@ -901,6 +923,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/import-policy') {
         const parsedJson = JSON.parse(raw.toString('utf8') || '{}');
         const bypassCache = req.headers['x-bypass-cache'] === '1' || Boolean(parsedJson.force_recompute);
+        saveUploadedFileBuffer(parsedJson.filename || 'Emergency_Addendum.md', parsedJson.content || '');
         const out = await processUploadedPayload(
           parsedJson.filename || 'Emergency_Addendum.md',
           null,
@@ -914,6 +937,7 @@ const server = http.createServer(async (req, res) => {
       const bypassCache = req.headers['x-bypass-cache'] === '1';
       const files = parseMultipartFiles(raw, ct);
       const primary = files[0] || { filename: 'Uploaded_Policy.pdf', buffer: raw };
+      files.forEach((f) => saveUploadedFileBuffer(f.filename, f.buffer));
       const out = await processUploadedPayload(primary.filename, primary.buffer, '', byoKey, bypassCache);
       if (files.length > 1) {
         const allClauses = [...out.uploaded_doc.clauses];
@@ -968,6 +992,20 @@ const server = http.createServer(async (req, res) => {
       state.pdfCache.clear();
       state.envLlmBlockedUntil = 0;
       return sendJson(res, 200, { reset: true, cacheCleared: true, count: state.claims.length });
+    }
+
+    if (p.startsWith('/api/uploaded-file/') && req.method === 'GET') {
+      const requestedName = path.basename(decodeURIComponent(p.slice('/api/uploaded-file/'.length)));
+      const stored = state.uploadedFiles.get(requestedName);
+      if (!stored) {
+        return sendJson(res, 404, { detail: `Uploaded file '${requestedName}' not found in preview session.` });
+      }
+      res.writeHead(200, {
+        'Content-Type': stored.contentType,
+        'Content-Disposition': `inline; filename="${requestedName.replace(/"/g, '')}"`,
+        'Cache-Control': 'no-store',
+      });
+      return res.end(stored.buffer);
     }
 
     const rel = p === '/' ? 'index.html' : p.replace(/^\/(static\/)?/, '');
