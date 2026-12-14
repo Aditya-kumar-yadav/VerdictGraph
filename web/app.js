@@ -2469,10 +2469,86 @@ async function runAskQuestion(overrideQuestion = null) {
     if (data.graph_result) updateSidePanels(data.graph_result);
     const ansMood = moodForVerdict(data.graph_result?.verdict, Boolean(data.cache_hit), Boolean(data.refused));
     setBotMood(ansMood === "neutral" ? "happy" : ansMood, 3400);
-    appendBotAnswerTurn(data);
+    const fixConds = appendBotAnswerTurn(data);
+    if (
+      /\b(make\s+(this|it)\s+permitted|allow\s+access|permit\s+(this|it)|fix\s+(this|it)|unblock|enable\s+all|satisfy\s+all)\b/i.test(question) &&
+      Array.isArray(fixConds) &&
+      fixConds.length > 0
+    ) {
+      const autoBtn = document.querySelector("#chat-messages .chat-msg:last-child .chat-sim-all-btn");
+      animateCanvasFix(fixConds, autoBtn);
+    }
   } catch (err) {
     setBotMood("alert", 3000);
     typingDiv.textContent = `Error: ${err.message || "Could not evaluate question."}`;
+  }
+}
+
+function extractFixConditionsFromTurn(data, res) {
+  const seen = new Set();
+  const out = [];
+  const pushCond = (c) => {
+    const k = String(c || "").trim();
+    if (!k || k === "MAP_POLICY_CLAUSE" || seen.has(k)) return;
+    seen.add(k);
+    out.push(k);
+  };
+  ((res && res.minimal_safeguard_set) || []).forEach(pushCond);
+  ((res && res.missing_conditions) || []).forEach(pushCond);
+
+  if (out.length === 0) {
+    const textPool = [
+      String(data.answer || ""),
+      ...(Array.isArray(data.resolution_steps) ? data.resolution_steps.map(String) : []),
+    ].join(" ");
+    const knownConds = (fullGraph && Array.isArray(fullGraph.nodes) ? fullGraph.nodes : [])
+      .filter((n) => n.type === "Condition" || n.type === "Control")
+      .map((n) => n.label || n.id);
+    for (const kc of knownConds) {
+      if (kc && textPool.toLowerCase().includes(String(kc).toLowerCase())) {
+        pushCond(kc);
+      }
+    }
+    const backtickMatches = textPool.match(/`([A-Z][A-Z0-9_]{2,})`/g) || [];
+    for (const m of backtickMatches) {
+      pushCond(m.slice(1, -1));
+    }
+  }
+  return out;
+}
+
+async function animateCanvasFix(conds, triggerBtn = null) {
+  const list = (conds || []).filter((c) => c && !currentState.conditions.has(c));
+  if (!list.length) {
+    await evaluateCurrentState();
+    if (triggerBtn) {
+      triggerBtn.textContent = currentState.lastRes?.verdict === "ALLOWED" ? "✓ Permitted on Canvas" : "✓ Simulated on Canvas";
+    }
+    return;
+  }
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "⚡ Applying safeguards…";
+  }
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    currentState.conditions.add(c);
+    await evaluateCurrentState();
+    const domNode = document.querySelector(`.node-card[data-id="cond-${CSS.escape(c)}"], .node-card[data-id="ctrl-${CSS.escape(c)}"]`);
+    if (domNode) {
+      domNode.classList.remove("cycle-pulse");
+      void domNode.offsetWidth;
+      domNode.classList.add("cycle-pulse");
+      setTimeout(() => domNode.classList.remove("cycle-pulse"), 1400);
+    }
+    if (i < list.length - 1) {
+      await new Promise((r) => setTimeout(r, 260));
+    }
+  }
+  setBotMood("happy", 3400);
+  if (triggerBtn) {
+    triggerBtn.disabled = false;
+    triggerBtn.textContent = currentState.lastRes?.verdict === "ALLOWED" ? "✓ Permitted on Canvas" : "✓ Simulated on Canvas";
   }
 }
 
@@ -2624,9 +2700,8 @@ function focusCanvasNodeById(cid) {
         })
         .join("")}</div>`
     : "";
-  const missingList = ((res && res.missing_conditions) || []).filter((c) => c && c !== "MAP_POLICY_CLAUSE");
-  const minimalFixList = ((res && res.minimal_safeguard_set) || missingList).filter((c) => c && c !== "MAP_POLICY_CLAUSE");
-  const canCopilotFix = !hasSimFix && minimalFixList.length > 0 && (!res || (res.active_clauses || []).length > 0);
+  const minimalFixList = extractFixConditionsFromTurn(data, res);
+  const canCopilotFix = !hasSimFix && minimalFixList.length > 0 && (!res || (res.active_clauses || []).length > 0 || Boolean(data.answer));
   const whatIfBtn = canCopilotFix
     ? `<div class="chat-copilot-bar">
         <button class="chat-sim-all-btn" type="button" data-conds="${esc(minimalFixList.join(","))}" title="Flip required safeguards ON in the live graph">
@@ -2778,10 +2853,7 @@ function focusCanvasNodeById(cid) {
   if (simAllBtn) {
     simAllBtn.addEventListener("click", async () => {
       const conds = (simAllBtn.dataset.conds || "").split(",").map((s) => s.trim()).filter(Boolean);
-      conds.forEach((c) => currentState.conditions.add(c));
-      simAllBtn.textContent = "✓ Simulated on Canvas";
-      await evaluateCurrentState();
-      setBotMood("happy", 3200);
+      await animateCanvasFix(conds, simAllBtn);
     });
   }
 
@@ -2827,6 +2899,7 @@ function focusCanvasNodeById(cid) {
     });
   }
   box.scrollTop = box.scrollHeight;
+  return minimalFixList;
 }
 
 const SAMPLE_PASTE_MD = `# Emergency Addendum
