@@ -391,9 +391,9 @@ function applyTransform(commitZoom = false) {
 
 const DRAWER_META = {
   inspect: { title: "Evidence", sub: "Matched clauses & precedence trace for the active check" },
-  audit: { title: "All Clashes", sub: "Cross-document conflicts, loops, and exemption loopholes" },
-  docs: { title: "Docs & Rules", sub: "Browse loaded policy documents and click any rule to trace" },
-  judge: { title: "Judge Proof", sub: "24-scenario benchmark accuracy and VerdictGraph deterministic trace" },
+  audit: { title: "Clashes", sub: "Cross-document conflicts, overrides, and exemption loopholes" },
+  docs: { title: "Sources", sub: "Browse loaded policy documents and click any rule to trace" },
+  judge: { title: "Proof & Benchmark", sub: "24/24 Multi-Hop Graph vs. 11/24 Flat RAG and deterministic trace" },
 };
 
 let _cpScrollCleanups = null;
@@ -5037,6 +5037,8 @@ async function exportAuditReport() {
   if (lineageJudgeBtn) lineageJudgeBtn.addEventListener("click", () => openDrawer("judge"));
 
   document.getElementById("btn-empty-demo").addEventListener("click", () => runTrap("trap1"));
+  const emptyProofBtn = document.getElementById("btn-empty-proof");
+  if (emptyProofBtn) emptyProofBtn.addEventListener("click", () => openDrawer("judge"));
   const brandHomeBtn = document.getElementById("btn-brand-home");
   if (brandHomeBtn) brandHomeBtn.addEventListener("click", restoreUploadedHomeGraph);
   const floatAddBtn = document.getElementById("btn-float-add");

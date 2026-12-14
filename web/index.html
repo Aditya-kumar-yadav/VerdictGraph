@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VerdictGraph — Build with Context. Ship with Confidence.</title>
-  <link rel="stylesheet" href="./styles.css?v=2026aw" />
+  <link rel="stylesheet" href="./styles.css?v=2026ax" />
 </head>
 <body>
   <header class="topbar">
@@ -92,7 +92,7 @@
         </div>
       </div>
 
-      <button id="btn-ultimate-workspace" class="ultimate-btn" type="button" title="Open Workspace: Evidence, All Clashes, Docs &amp; Rules, Judge Proof (Ctrl+K)">
+      <button id="btn-ultimate-workspace" class="ultimate-btn" type="button" title="Open Workspace: Evidence, Clashes, Proof &amp; Benchmark (Ctrl+K)">
         <span class="ult-shine" aria-hidden="true"></span>
         <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         <span>Workspace</span>
@@ -144,6 +144,11 @@
           <div class="empty-actions">
             <button id="btn-empty-upload" class="ask-btn" style="width:auto;margin:0;padding:8px 16px">Upload File</button>
             <button id="btn-empty-demo" class="mini-btn" style="padding:8px 16px">Run Sample Trace</button>
+          </div>
+          <div class="empty-win-strip" aria-label="Atlassian Forge integrations">
+            <span class="win-pill">Teamwork Graph</span>
+            <span class="win-pill">Rovo &amp; MCP</span>
+            <button id="btn-empty-proof" class="win-pill win-pill-btn" type="button" title="Inspect 24/24 Multi-Hop Benchmark Proof">24/24 Benchmark →</button>
           </div>
         </div>
       </div>
@@ -295,15 +300,11 @@
           </button>
           <button class="d-tab" data-dtab="audit" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
-            <span>All Clashes</span>
-          </button>
-          <button class="d-tab" data-dtab="docs" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-            <span>Docs &amp; Rules</span>
+            <span>Clashes</span>
           </button>
           <button class="d-tab" data-dtab="judge" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-            <span>Judge Proof</span>
+            <span>Proof &amp; Benchmark</span>
           </button>
         </nav>
 
@@ -311,11 +312,6 @@
           <div class="cp-rail-label">Sources ›</div>
           <div id="cp-rail-sources" class="cp-rail-list"></div>
         </div>
-
-        <button id="btn-lineage-judge" class="cp-rail-ext" type="button" style="width:100%;background:transparent;border:none;cursor:pointer;text-align:left">
-          <span>Benchmark Proof</span>
-          <span>→</span>
-        </button>
       </aside>
 
       <div class="cp-main">
@@ -526,7 +522,7 @@
     </div>
   </div>
 
-  <script src="./forge-bridge.js?v=2026aw"></script>
-  <script src="./app.js?v=2026aw"></script>
+  <script src="./forge-bridge.js?v=2026ax"></script>
+  <script src="./app.js?v=2026ax"></script>
 </body>
 </html>
