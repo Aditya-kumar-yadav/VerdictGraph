@@ -3,12 +3,14 @@ import test from 'node:test';
 import {
   buildJiraVerdictAdf,
   extractClausesDeterministic,
+  groupSubClauses,
   inferClaimFromJiraIssue,
   normalizeOcrSpacing,
   normalizeUploadedClaim,
   passesOcrQualityGate,
   stripConfluenceStorageHtml,
   verifyCitationsFailClosed,
+  verifyLlmClausesAgainstSource,
 } from '../forge_src/core/document_parser.mjs';
 import {
   extractJsonObject,
@@ -561,4 +563,44 @@ test('UUID filename replacement (ACME-POL-4.0-REV3) and ExternalContractor + Exp
   assert.equal(euAllowed.verdict, 'ALLOWED');
   assert.equal(euAllowed.governingClause.id, 'POL-4.4');
   assert.equal(euAllowed.overriddenClauseIds.includes('POL-4.3'), true);
+});
+
+test('2-layer accuracy upgrades: groupSubClauses, legal override patterns, and post-LLM substring audit', () => {
+  // 1. Sub-clauses (4.a, 4.b) merge into parent clause without becoming orphans
+  const nestedDoc = [
+    'POL-4.1: Contractors shall not access production billing.',
+    '',
+    'POL-4.2: Notwithstanding POL-4.1, Contractors may access billing only with:',
+    '  4.a WrittenCISOApproval',
+    '  4.b DPA_EXECUTED',
+    '',
+    'POL-4.3: Contractors shall not export data. Subject to POL-4.2 and NONEXISTENT-99.',
+  ].join('\n');
+  const grouped = groupSubClauses(nestedDoc);
+  assert.match(grouped, /POL-4\.2:.*4\.a WrittenCISOApproval.*4\.b DPA_EXECUTED/);
+
+  const parsed = extractClausesDeterministic({ filename: 'Nested_Policy.md', text: nestedDoc });
+  assert.equal(parsed.clauses.length, 3);
+  const p42 = parsed.clauses.find((c) => c.id === 'POL-4.2');
+  assert.equal(p42.requiredControls.includes('CISO_SIGNOFF'), true);
+  assert.equal(p42.requiredControls.includes('DPA_EXECUTED'), true);
+
+  // 2. Legal override edges verified against existing clause IDs (NONEXISTENT-99 filtered out)
+  const ovEdges = parsed.edges.filter((e) => e.type === 'OVERRIDES');
+  assert.equal(ovEdges.some((e) => e.from === 'POL-4.2' && e.to === 'POL-4.1'), true);
+  assert.equal(ovEdges.some((e) => e.from === 'POL-4.2' && e.to === 'POL-4.3'), true);
+  assert.equal(ovEdges.some((e) => e.from === 'NONEXISTENT-99' || e.to === 'NONEXISTENT-99'), false);
+
+  // 3. Post-LLM substring audit rejects hallucinated clauses
+  const audit = verifyLlmClausesAgainstSource(
+    [
+      { id: 'POL-4.1', verbatimQuote: 'Contractors shall not access production billing.' },
+      { id: 'FAKE-99', verbatimQuote: 'All interns may wire $50,000 without approval.' },
+    ],
+    nestedDoc,
+  );
+  assert.equal(audit.clauses.length, 1);
+  assert.equal(audit.clauses[0].id, 'POL-4.1');
+  assert.equal(audit.clauses[0].quoteVerified, true);
+  assert.equal(audit.rejectedCount, 1);
 });
