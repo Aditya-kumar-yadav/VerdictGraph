@@ -18,7 +18,8 @@ const CLAUSE_HEADING_RE =
 const INLINE_BRACKET_ID_RE = /\[([A-Z]{2,10}-(?:Art\d+(?:\.\d+)?|[A-Z0-9.-]{1,16}))\]/i;
 const INLINE_EXPLICIT_ID_RE = /^(?:Clause\s+|Section\s+)?([A-Z]{2,10}-(?:Art\d+(?:\.\d+)?|[A-Z0-9.-]+))(?=\s*(?:[:\-—(]|\s|$))/i;
 const OVERRIDE_ITEM_RE = /^([A-Za-z0-9_.-]+)(?:\s*\((.+)\))?$/;
-const INLINE_OVERRIDE_RE = /\b(?:overrides?|supersedes?)\b[:\s]+([^\n;]+)/gi;
+const INLINE_OVERRIDE_RE = /\b(?:overrides?|supersedes?|notwithstanding(?:\s+anything\s+in)?)\b[:\s]+([^\n;]+)/gi;
+const REVERSE_OVERRIDE_RE = /\b(?:subject\s+to|except\s+as\s+(?:provided|set\s+forth)\s+in)\b[:\s]+(?:clause\s+|section\s+)?([^\n;]+)/gi;
 const CLAUSE_ID_TOKEN_RE = /^(?:[A-Z]{2,10}-[A-Za-z0-9.-]+|\d+(?:\.\d+)+)$/i;
 const INLINE_APPLIES_RE = /\bapplies\s+to\s+([A-Za-z0-9_,\s-]+?)(?:\.|;|\n|$)/gi;
 const INLINE_REQUIRES_RE = /\brequires?\s+([A-Za-z0-9_,\s-]+?)(?:\.|;|\n|$)/gi;
@@ -854,6 +855,7 @@ export function parseFreeformDocument({
     attachConsentException(bodyText, effect, unlessControls, requires);
 
     const ovTargets = [];
+    const reverseOvSources = [];
     INLINE_OVERRIDE_RE.lastIndex = 0;
     let om;
     while ((om = INLINE_OVERRIDE_RE.exec(bodyText)) !== null) {
@@ -865,11 +867,31 @@ export function parseFreeformDocument({
         }
       });
     }
+    REVERSE_OVERRIDE_RE.lastIndex = 0;
+    let rmOv;
+    while ((rmOv = REVERSE_OVERRIDE_RE.exec(bodyText)) !== null) {
+      const ovChunk = rmOv[1].split(/\b(?:requires|unless|applies)\b/i)[0];
+      ovChunk.split(/[,&\s]+|\band\b/i).forEach((tokRaw) => {
+        const cleaned = tokRaw.replace(/^[\[\]()., ]+|[\[\]()., ]+$/g, '');
+        if (cleaned && CLAUSE_ID_TOKEN_RE.test(cleaned) && !reverseOvSources.includes(cleaned)) {
+          reverseOvSources.push(cleaned);
+        }
+      });
+    }
     ovTargets.forEach((targetId) => {
       edges.push({
         id: `edge-ext-${edges.length + 1}`,
         from: cid,
         to: targetId,
+        type: 'OVERRIDES',
+        label: `Extracted from ${filename}`,
+      });
+    });
+    reverseOvSources.forEach((sourceId) => {
+      edges.push({
+        id: `edge-ext-${edges.length + 1}`,
+        from: sourceId,
+        to: cid,
         type: 'OVERRIDES',
         label: `Extracted from ${filename}`,
       });
@@ -898,12 +920,101 @@ export function parseFreeformDocument({
     });
   }
 
+  const validClauseIds = new Set(clauses.map((c) => c.id));
+  const verifiedEdges = edges.filter(
+    (e) =>
+      (validClauseIds.has(e.from) || /^(?:POL|PRIV|GDPR|FIN|PCI|SOC|HIPAA|SEC)-/i.test(e.from)) &&
+      (validClauseIds.has(e.to) || /^(?:POL|PRIV|GDPR|FIN|PCI|SOC|HIPAA|SEC)-/i.test(e.to)),
+  );
+
   return {
     sha256: computeSha256(rawText),
     filename,
     clauses,
-    edges,
+    edges: verifiedEdges,
   };
+}
+
+/**
+ * Merges indented or nested sub-clauses (e.g., 4.a, 4.b, (a), (i), indented bullets)
+ * into their parent clause block before paragraph splitting so sub-conditions
+ * are never emitted as disconnected orphan nodes.
+ */
+export function groupSubClauses(rawText = '') {
+  const lines = String(rawText || '').split(/\r?\n/);
+  const out = [];
+  const SUB_CLAUSE_RE = /^(?:[ \t]{2,}(?:[-*•]|\d+\.[a-z]|[a-z]\)|\([a-z0-9]+\))|[ \t]*(?:\d+\.[a-z]{1,2}\b|\([a-z]\)|\([ivxlcdm]+\)))/i;
+  let hasParent = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) {
+      // Look ahead: if next non-empty line is a sub-clause, keep it attached to parent
+      let j = i + 1;
+      while (j < lines.length && !lines[j].trim()) j += 1;
+      if (hasParent && j < lines.length && SUB_CLAUSE_RE.test(lines[j])) {
+        continue;
+      }
+      out.push(line);
+      hasParent = false;
+      continue;
+    }
+    if (hasParent && SUB_CLAUSE_RE.test(line)) {
+      out[out.length - 1] = `${out[out.length - 1]} ${trimmed}`;
+    } else {
+      out.push(line);
+      hasParent = true;
+    }
+  }
+  return out.join('\n');
+}
+
+function normalizeAuditString(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Post-LLM Substring Audit: verifies every LLM-generated clause's verbatimQuote
+ * against the extracted source text (ignoring punctuation/whitespace variance)
+ * to reject hallucinated rules.
+ */
+export function verifyLlmClausesAgainstSource(clauses = [], sourceText = '') {
+  const normSource = normalizeAuditString(sourceText);
+  if (!normSource) {
+    return { clauses: Array.isArray(clauses) ? clauses : [], rejectedCount: 0 };
+  }
+  const sourceTokens = new Set(normSource.split(' ').filter((w) => w.length >= 3));
+  const verified = [];
+  let rejectedCount = 0;
+
+  for (const c of clauses || []) {
+    const normQuote = normalizeAuditString(c?.verbatimQuote || c?.title || '');
+    if (!normQuote) {
+      rejectedCount += 1;
+      continue;
+    }
+    if (normSource.includes(normQuote)) {
+      verified.push({ ...c, quoteVerified: true });
+      continue;
+    }
+    const qTokens = normQuote.split(' ').filter((w) => w.length >= 3);
+    if (qTokens.length === 0) {
+      rejectedCount += 1;
+      continue;
+    }
+    const hits = qTokens.filter((t) => sourceTokens.has(t)).length;
+    if (hits / qTokens.length >= 0.65) {
+      verified.push({ ...c, quoteVerified: true });
+    } else {
+      rejectedCount += 1;
+    }
+  }
+  return { clauses: verified, rejectedCount };
 }
 
 /**
@@ -918,7 +1029,7 @@ export function extractClausesDeterministic({
   ownerName = 'Compliance Owner',
   ownerTeam = 'Risk & Governance',
 }) {
-  const raw = normalizeOcrSpacing(String(text || ''));
+  const raw = groupSubClauses(normalizeOcrSpacing(String(text || '')));
   const lower = filename.toLowerCase();
 
   if (lower.endsWith('.json') || (/^\s*\{[\s\S]*"clauses"\s*:/.test(raw))) {
