@@ -3217,44 +3217,31 @@ function ensureEqBars() {
 
 function setProgressRing(pct, labelText) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-  ensureEqBars();
-  const eq = document.getElementById("load-eq-bars");
   const pctEl = document.getElementById("ring-pct");
   const doneEl = document.getElementById("done-circle");
-  const parseEl = document.getElementById("orb-stage-parse");
-  const vecEl = document.getElementById("orb-stage-vec");
-  const boxParse = document.getElementById("stage-box-parse");
-  const boxVec = document.getElementById("stage-box-vec");
-  const boxStore = document.getElementById("stage-box-store");
+  const lbl = document.getElementById("loading-label");
+  const fillEl = document.getElementById("dial-bar-fill");
+  const rotor = document.getElementById("dial-rotor");
 
-  if (eq) {
-    const bars = Array.from(eq.children);
-    const litCount = Math.round((clamped / 100) * bars.length);
-    bars.forEach((b, idx) => {
-      b.classList.toggle("is-lit", idx < litCount);
-      b.classList.toggle("is-head", clamped < 100 && idx === litCount - 1 && litCount > 0);
+  if (pctEl) pctEl.textContent = `${clamped}%`;
+  if (lbl) lbl.textContent = labelText || "";
+  if (fillEl) {
+    fillEl.style.width = `${clamped}%`;
+    fillEl.classList.toggle("is-ok", clamped >= 100);
+  }
+  if (doneEl) doneEl.classList.toggle("hidden", clamped < 100);
+
+  // Map 0..100% smoothly onto the 6 radial spokes (-60deg -> +60deg)
+  const stepIdx =
+    clamped >= 100 ? 5 : clamped >= 88 ? 4 : clamped >= 65 ? 3 : clamped >= 42 ? 2 : clamped >= 18 ? 1 : 0;
+  const spokeAngles = [-60, -36, -12, 12, 36, 60];
+  if (rotor) {
+    rotor.style.transform = `rotate(${-spokeAngles[stepIdx]}deg)`;
+    rotor.querySelectorAll(".dial-spoke").forEach((sp, idx) => {
+      sp.classList.toggle("is-active", idx === stepIdx);
+      sp.classList.toggle("is-past", idx < stepIdx);
     });
   }
-  if (pctEl) pctEl.textContent = `${clamped}%`;
-  const lbl = document.getElementById("loading-label");
-  if (lbl) lbl.textContent = labelText;
-
-  if (parseEl) parseEl.textContent = clamped < 40 ? "Scanning…" : "Extracted ✓";
-  if (vecEl) vecEl.textContent = clamped < 50 ? "Pending" : clamped < 92 ? "Embedding…" : "384-dim ✓";
-  if (boxParse) {
-    boxParse.classList.toggle("is-active", clamped < 40);
-    boxParse.classList.toggle("is-done", clamped >= 40);
-  }
-  if (boxVec) {
-    boxVec.classList.toggle("is-active", clamped >= 40 && clamped < 92);
-    boxVec.classList.toggle("is-done", clamped >= 92);
-  }
-  if (boxStore) {
-    boxStore.classList.toggle("is-active", clamped >= 92 && clamped < 100);
-    boxStore.classList.toggle("is-done", clamped >= 100);
-  }
-
-  if (doneEl) doneEl.classList.toggle("hidden", clamped < 100);
 }
 
 function renderUploadedDocGraph(data) {
