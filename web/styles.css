@@ -2847,11 +2847,11 @@ body:not(.chat-open) .solver-orb-lg {
 .fv-ev-btn:hover { background: #e4e4e7; }
 
 .float-controls {
-  position: absolute;
-  top: 14px;
-  right: 28px;
-  max-width: calc(100% - 56px);
-  z-index: 15;
+  position: fixed;
+  top: 62px;
+  right: 18px;
+  max-width: calc(100vw - 36px);
+  z-index: 22;
   display: flex;
   background: #111113;
   border: 1px solid var(--node-border);
@@ -3068,11 +3068,11 @@ body.chat-open .float-legend {
 }
 
 .float-legend {
-  position: absolute;
-  top: 56px;
-  right: 28px;
-  max-width: calc(100% - 56px);
-  z-index: 15;
+  position: fixed;
+  top: 104px;
+  right: 18px;
+  max-width: calc(100vw - 36px);
+  z-index: 22;
   display: flex;
   flex-direction: column;
   gap: 5px;
