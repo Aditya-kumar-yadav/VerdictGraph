@@ -4620,17 +4620,17 @@ body, html {
 .solver-orb {
   position: relative;
   overflow: visible !important;
-  background: transparent !important;
+  background: #0f172a !important;
   border: 1.75px solid #0f172a !important;
-  box-shadow: none !important;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22) !important;
 }
 .ai-antennas {
   position: absolute;
-  top: -19px;
+  top: -21px;
   left: 50%;
   transform: translateX(-50%);
-  width: 42px;
-  height: 20px;
+  width: 54px;
+  height: 22px;
   pointer-events: none;
   overflow: visible;
 }
@@ -4652,11 +4652,11 @@ body, html {
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-dasharray: 9 20;
+  stroke-dasharray: 12 28;
   animation: aiCurrentFlow 1.15s linear infinite, aiCurrentFlicker 1.9s ease-in-out infinite;
 }
 @keyframes aiCurrentFlow {
-  0% { stroke-dashoffset: 29; }
+  0% { stroke-dashoffset: 40; }
   100% { stroke-dashoffset: 0; }
 }
 @keyframes aiCurrentFlicker {
@@ -4667,10 +4667,10 @@ body, html {
   78% { opacity: 1; }
 }
 .solver-orb .ai-eye {
-  background: #0f172a !important;
-  box-shadow: none !important;
+  background: #ffffff !important;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.45) !important;
 }
-.ai-dots i { background: #0f172a !important; }
+.ai-dots i { background: #ffffff !important; }
 .chat-user-bubble {
   background: #0f172a !important;
   color: #ffffff !important;
