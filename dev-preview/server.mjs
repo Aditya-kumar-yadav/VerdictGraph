@@ -668,7 +668,13 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (p === '/api/health') {
-      return sendJson(res, 200, { status: 'ok', runtime: 'node-dev-preview' });
+      const envCfg = resolveProviderFromKey('', process.env);
+      return sendJson(res, 200, {
+        status: 'ok',
+        runtime: 'node-dev-preview',
+        llm_connected: Boolean(envCfg),
+        llm_provider: envCfg ? envCfg.provider : null,
+      });
     }
 
     if (p === '/api/graph') {

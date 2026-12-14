@@ -28,15 +28,23 @@ function inferProviderLabel(key) {
   return "Custom Key Active";
 }
 
+let serverLlmConnected = false;
+
 function syncByoKeyUi() {
   const key = getStoredByoKey();
+  const hasAnyLlm = serverLlmConnected || Boolean(key);
   const btn = document.getElementById("btn-chat-key");
+  const pop = document.getElementById("chat-key-pop");
   const badge = document.getElementById("chat-key-badge");
   const inp = document.getElementById("chat-key-input");
-  if (btn) btn.classList.toggle("has-key", Boolean(key));
+  if (btn) {
+    btn.classList.toggle("has-key", hasAnyLlm);
+    btn.classList.toggle("hidden", hasAnyLlm);
+  }
+  if (hasAnyLlm && pop) pop.classList.add("hidden");
   if (badge) {
-    badge.textContent = inferProviderLabel(key);
-    badge.classList.toggle("active", Boolean(key));
+    badge.textContent = key ? inferProviderLabel(key) : (serverLlmConnected ? "Server LLM Active" : "Zero-key / Server default");
+    badge.classList.toggle("active", hasAnyLlm);
   }
   if (inp && !inp.value && key) inp.value = key;
 }
@@ -4758,6 +4766,13 @@ async function bootstrap() {
     toggleChatPanel(false);
   });
   syncByoKeyUi();
+  apiFetch("/api/health")
+    .then((r) => r.json())
+    .then((h) => {
+      serverLlmConnected = Boolean(h && h.llm_connected);
+      syncByoKeyUi();
+    })
+    .catch(() => {});
   const keyBtn = document.getElementById("btn-chat-key");
   const keyPop = document.getElementById("chat-key-pop");
   if (keyBtn && keyPop) {
@@ -4779,6 +4794,13 @@ async function bootstrap() {
         else localStorage.removeItem("cg_byo_api_key");
       } catch {}
       syncByoKeyUi();
+  apiFetch("/api/health")
+    .then((r) => r.json())
+    .then((h) => {
+      serverLlmConnected = Boolean(h && h.llm_connected);
+      syncByoKeyUi();
+    })
+    .catch(() => {});
       if (keyPop) keyPop.classList.add("hidden");
     });
   }
@@ -4789,6 +4811,13 @@ async function bootstrap() {
       if (inp) inp.value = "";
       try { localStorage.removeItem("cg_byo_api_key"); } catch {}
       syncByoKeyUi();
+  apiFetch("/api/health")
+    .then((r) => r.json())
+    .then((h) => {
+      serverLlmConnected = Boolean(h && h.llm_connected);
+      syncByoKeyUi();
+    })
+    .catch(() => {});
     });
   }
 
