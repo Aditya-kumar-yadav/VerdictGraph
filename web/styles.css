@@ -5218,6 +5218,60 @@ body.modal-open .ai-face-eyes svg { animation-play-state: paused !important; }
   transition: width 0.24s ease-out, background-color 0.24s ease;
 }
 .dial-bar-fill.is-ok { background: #059669; }
+
+/* FULL-SCREEN GREEN COMPLETION WASH -> SMOOTH FADE TO GRAPH STRUCTURE */
+.modal.is-loading-screen {
+  transition: background-color 0.36s ease, opacity 0.38s ease;
+}
+.modal.is-loading-screen.is-complete-green {
+  background-color: #059669 !important;
+  background-image: none !important;
+}
+.modal.is-loading-screen.is-complete-green .dial-file-meta strong,
+.modal.is-loading-screen.is-complete-green .dial-pct,
+.modal.is-loading-screen.is-complete-green .dial-tick-lbl {
+  color: #ffffff !important;
+}
+.modal.is-loading-screen.is-complete-green .dial-file-meta span {
+  color: rgba(255, 255, 255, 0.86) !important;
+}
+.modal.is-loading-screen.is-complete-green .dial-ticks-svg circle {
+  stroke: rgba(255, 255, 255, 0.28) !important;
+}
+.modal.is-loading-screen.is-complete-green .dial-ticks-svg g {
+  stroke: rgba(255, 255, 255, 0.55) !important;
+}
+.modal.is-loading-screen.is-complete-green .dial-pointer {
+  background: #ffffff !important;
+}
+.modal.is-loading-screen.is-complete-green .dial-node {
+  background: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.38) !important;
+  color: #ffffff !important;
+}
+.modal.is-loading-screen.is-complete-green .dial-spoke.is-active .dial-node.is-ok {
+  background: #ffffff !important;
+  color: #059669 !important;
+  border-color: #ffffff !important;
+}
+.modal.is-loading-screen.is-complete-green .dial-track {
+  background: rgba(255, 255, 255, 0.25) !important;
+}
+.modal.is-loading-screen.is-complete-green .dial-bar-fill {
+  background: #ffffff !important;
+}
+.modal.is-loading-screen.is-complete-green .ingest-ext {
+  background: #ffffff !important;
+  color: #059669 !important;
+}
+.modal.is-loading-screen.is-complete-green .ingest-done {
+  background: #ffffff !important;
+  color: #059669 !important;
+}
+.modal.is-loading-screen.is-fading-out {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
 @media (max-width: 720px) {
   .dial-stage-wrap {
     grid-template-columns: 1fr;
