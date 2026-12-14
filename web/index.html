@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VerdictGraph — Build with Context. Ship with Confidence.</title>
-  <link rel="stylesheet" href="./styles.css?v=2026p" />
+  <link rel="stylesheet" href="./styles.css?v=2026q" />
 </head>
 <body>
   <header class="topbar">
@@ -124,14 +124,26 @@
     <section id="canvas-viewport" class="viewport">
       <div id="empty-canvas" class="empty-canvas">
         <div class="empty-card">
-          <button id="btn-hero-plus" class="hero-plus-btn" type="button" title="Add PDF, policy file, or image">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <line x1="12" y1="5" x2="12" y2="19"/>
-              <line x1="5" y1="12" x2="19" y2="12"/>
-            </svg>
+          <button id="btn-hero-plus" class="hero-plus-btn hero-folder-btn" type="button" title="Open folder to upload PDF, image, or policy">
+            <span class="vf-folder" aria-hidden="true">
+              <span class="vf-folder-back"></span>
+              <span class="vf-file vf-file-img">
+                <svg viewBox="0 0 36 36" fill="none">
+                  <circle cx="12" cy="12" r="3.4" fill="#cbd5e1"/>
+                  <path d="M5 27L14 17.5L20 23.5L25 18.5L31 27H5Z" fill="#cbd5e1"/>
+                </svg>
+              </span>
+              <span class="vf-file vf-file-pdf">
+                <span class="vf-pdf-tag">PDF</span>
+                <span class="vf-pdf-lines"><i></i><i></i><i></i></span>
+              </span>
+              <span class="vf-folder-front">
+                <span class="vf-folder-dot"></span>
+              </span>
+            </span>
           </button>
           <h3>Add Policy, PDF, or Contract</h3>
-          <p>Click + to upload a file, tap Solver on the right edge, or choose a scenario in the top bar.</p>
+          <p>Click the folder to upload PDFs or images, tap Solver on the right edge, or choose a scenario above.</p>
           <div class="empty-actions">
             <button id="btn-empty-upload" class="ask-btn" style="width:auto;margin:0;padding:8px 16px">Upload File</button>
             <button id="btn-empty-demo" class="mini-btn" style="padding:8px 16px">Run Sample Trace</button>
@@ -377,12 +389,23 @@
           <div id="pane-file">
             <label id="drop-zone" class="up-dropzone">
               <input id="file-input" type="file" multiple accept=".pdf,.md,.txt,.json,.png,.jpg,.jpeg,.webp" hidden />
-              <div class="up-box-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                  <polyline points="17 8 12 3 7 8"/>
-                  <line x1="12" y1="3" x2="12" y2="15"/>
-                </svg>
+              <div class="up-box-icon up-folder-wrap" aria-hidden="true">
+                <span class="vf-folder vf-folder-sm">
+                  <span class="vf-folder-back"></span>
+                  <span class="vf-file vf-file-img">
+                    <svg viewBox="0 0 36 36" fill="none">
+                      <circle cx="12" cy="12" r="3.4" fill="#cbd5e1"/>
+                      <path d="M5 27L14 17.5L20 23.5L25 18.5L31 27H5Z" fill="#cbd5e1"/>
+                    </svg>
+                  </span>
+                  <span class="vf-file vf-file-pdf">
+                    <span class="vf-pdf-tag">PDF</span>
+                    <span class="vf-pdf-lines"><i></i><i></i><i></i></span>
+                  </span>
+                  <span class="vf-folder-front">
+                    <span class="vf-folder-dot"></span>
+                  </span>
+                </span>
               </div>
               <strong>Drop your files here or browse</strong>
               <span>Up to 5 MB · 50 pages max · PDF, PNG, JPG, MD, TXT, JSON</span>
@@ -478,7 +501,7 @@
     </div>
   </div>
 
-  <script src="./forge-bridge.js?v=2026p"></script>
-  <script src="./app.js?v=2026p"></script>
+  <script src="./forge-bridge.js?v=2026q"></script>
+  <script src="./app.js?v=2026q"></script>
 </body>
 </html>
