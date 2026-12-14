@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VerdictGraph — Build with Context. Ship with Confidence.</title>
-  <link rel="stylesheet" href="./styles.css?v=2026ao" />
+  <link rel="stylesheet" href="./styles.css?v=2026ap" />
 </head>
 <body>
   <header class="topbar">
@@ -161,9 +161,12 @@
       <!-- BOTTOM-RIGHT FLOATING CHATBOT LAUNCHER -->
       <aside id="edge-dock" class="edge-dock" aria-label="AI Policy Solver">
         <div id="bot-cache-bubble" class="bot-cache-bubble hidden" role="status" aria-live="polite">
-          <div class="bot-bubble-title">Oh, I have seen this before!</div>
-          <div id="bot-cache-meta" class="bot-bubble-meta">SHA-256 Cache Hit · Skipping LLM</div>
-          <button id="btn-bot-rerun" class="bot-rerun-btn hidden" type="button">↻ Re-run Fresh (Bypass Cache)</button>
+          <div class="bot-bubble-title">Same info detected!</div>
+          <div id="bot-cache-meta" class="bot-bubble-meta">The background already shows this exact structure (0 LLM calls).</div>
+          <div class="bot-bubble-actions">
+            <button id="btn-bot-rerun" class="bot-rerun-btn hidden" type="button">↻ Run New Compile</button>
+            <button id="btn-bot-keep" class="bot-keep-btn hidden" type="button">Keep Cached</button>
+          </div>
         </div>
         <button id="dock-chat" class="dock-node" type="button" title="Open VerdictGraph Solver">
           <span class="solver-orb solver-orb-dock" aria-hidden="true">
@@ -523,7 +526,7 @@
     </div>
   </div>
 
-  <script src="./forge-bridge.js?v=2026ao"></script>
-  <script src="./app.js?v=2026ao"></script>
+  <script src="./forge-bridge.js?v=2026ap"></script>
+  <script src="./app.js?v=2026ap"></script>
 </body>
 </html>
