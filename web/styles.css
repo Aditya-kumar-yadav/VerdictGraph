@@ -2324,6 +2324,7 @@ body:not(.chat-open) .solver-orb-lg {
 .empty-canvas.hidden { display: none; }
 .empty-card {
   pointer-events: auto;
+  width: min(410px, calc(100vw - 36px));
   max-width: 420px;
   text-align: center;
   background: #0e0e10;
