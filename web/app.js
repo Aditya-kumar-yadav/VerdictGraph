@@ -4697,7 +4697,46 @@ async function exportAuditReport() {
     fi.click();
   };
   document.getElementById("btn-empty-upload").addEventListener("click", openNativeFilePicker);
-  document.getElementById("btn-hero-plus").addEventListener("click", openNativeFilePicker);
+  const heroFolderBtn = document.getElementById("btn-hero-plus");
+  heroFolderBtn.addEventListener("click", openNativeFilePicker);
+
+  // Drag-and-drop directly onto the frosted folder / empty-card (fans sheets open & queues dropped files)
+  const heroCard = heroFolderBtn.closest(".empty-card");
+  const folderDropTargets = [heroFolderBtn, heroCard].filter(Boolean);
+  let folderDragDepth = 0;
+  const setFolderDragState = (on) => {
+    folderDropTargets.forEach((el) => el.classList.toggle("is-drag-over", on));
+  };
+  if (heroCard) {
+    heroCard.addEventListener("dragenter", (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      folderDragDepth += 1;
+      setFolderDragState(true);
+    });
+    heroCard.addEventListener("dragover", (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      setFolderDragState(true);
+    });
+    heroCard.addEventListener("dragleave", (e) => {
+      e.stopPropagation();
+      folderDragDepth = Math.max(0, folderDragDepth - 1);
+      if (folderDragDepth === 0) setFolderDragState(false);
+    });
+    heroCard.addEventListener("drop", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      folderDragDepth = 0;
+      setFolderDragState(false);
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        setPickedFiles(e.dataTransfer.files);
+      }
+    });
+  }
   document.getElementById("btn-close-modal").addEventListener("click", () => setModalOpen(false));
   document.getElementById("btn-view-uploaded").addEventListener("click", openPreviewModal);
   document.getElementById("btn-preview-uploaded").addEventListener("click", openPreviewModal);
