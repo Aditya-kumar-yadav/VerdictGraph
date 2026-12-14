@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildJiraVerdictAdf,
+  clausesFromLlmExtraction,
   extractClausesDeterministic,
   groupSubClauses,
   inferClaimFromJiraIssue,
@@ -603,4 +604,30 @@ test('2-layer accuracy upgrades: groupSubClauses, legal override patterns, and p
   assert.equal(audit.clauses[0].id, 'POL-4.1');
   assert.equal(audit.clauses[0].quoteVerified, true);
   assert.equal(audit.rejectedCount, 1);
+});
+
+test('universal clause ID extraction (MHS-9.1 vs CLAUSE-1) and 3-hop OVERRIDES chain across actions', () => {
+  // 1. Section prefix never causes fallback CLAUSE-1
+  const mhsDoc = [
+    'Section 1: Clause MHS-9.1 (BASELINE PROHIBITION): ExternalContractor shall not access unmasked PHI.',
+    'Section 1: Clause MHS-9.2 (CROSS-BORDER EXCEPTION): Notwithstanding MHS-9.1, ExternalContractor may export EU records with PHI_REDACTED and DPA_EXECUTED, unless LegalHoldActive.',
+    'Section 1: Clause MHS-9.3 (EXECUTIVE GATE): Supersedes MHS-9.2; requires CISO_SIGNOFF and HSM_TOKENIZED.',
+  ].join('\n\n');
+  const parsed = extractClausesDeterministic({ filename: 'MHS-POL-9.0.png', text: mhsDoc });
+  assert.deepEqual(parsed.clauses.map((c) => c.id), ['MHS-9.1', 'MHS-9.2', 'MHS-9.3']);
+
+  // 2. Even if Vision LLM returns fallback id "CLAUSE-1", clausesFromLlmExtraction recovers "MHS-9.1"
+  const vis = clausesFromLlmExtraction('MHS-POL-9.0.png', {
+    clauses: [
+      { id: 'CLAUSE-1', title: 'Clause MHS-9.1 (BASELINE PROHIBITION)', effect: 'DENY', actors: ['ExternalContractor'], actions: ['AccessUnmaskedPhi'], verbatim_quote: 'Clause MHS-9.1: ExternalContractor shall not access unmasked PHI.' },
+      { id: 'MHS-9.2', title: 'Clause MHS-9.2 (EXCEPTION)', effect: 'ALLOW', actors: ['ExternalContractor'], actions: ['Export'], requires: ['PHI_REDACTED', 'DPA_EXECUTED'], overrides: ['MHS-9.1'], verbatim_quote: 'Notwithstanding MHS-9.1, ExternalContractor may export.' },
+      { id: 'MHS-9.3', title: 'Clause MHS-9.3 (EXECUTIVE GATE)', effect: 'REQUIRE', actors: ['ExternalContractor'], actions: ['Release'], requires: ['CISO_SIGNOFF', 'HSM_TOKENIZED'], overrides: ['MHS-9.2'], verbatim_quote: 'Supersedes MHS-9.2; requires CISO_SIGNOFF and HSM_TOKENIZED.' },
+    ],
+  });
+  assert.equal(vis.clauses[0].id, 'MHS-9.1');
+
+  // 3. Evaluating on MHS-9.1's action (AccessUnmaskedPhi) pulls the full 3-hop OVERRIDES chain
+  const ev = evaluateClaim({ issueKey: 'MHS-1', actor: 'ExternalContractor', action: 'AccessUnmaskedPhi', evidenceFlags: [] }, vis.clauses, vis.edges);
+  assert.deepEqual(ev.activeClauses.map((c) => c.id).sort(), ['MHS-9.1', 'MHS-9.2', 'MHS-9.3']);
+  assert.equal(ev.overrideChain.length >= 2, true);
 });
