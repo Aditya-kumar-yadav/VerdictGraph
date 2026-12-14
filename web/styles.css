@@ -96,7 +96,11 @@ body {
 }
 .brand-home:hover { background: rgba(255, 255, 255, 0.06); }
 body.is-empty-canvas .float-controls,
-body.is-empty-canvas .float-legend {
+body.is-empty-canvas .float-legend,
+body.is-empty-canvas:not(.is-bot-cache-center) #edge-dock,
+body.is-empty-canvas:not(.is-bot-cache-center) #ai-chat-panel,
+body.modal-open #edge-dock,
+body.modal-open #ai-chat-panel {
   display: none;
 }
 

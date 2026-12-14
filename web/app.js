@@ -1737,6 +1737,7 @@ function clearCanvas() {
   document.getElementById("floating-verdict").classList.add("hidden");
   document.getElementById("empty-canvas").classList.remove("hidden");
   document.body.classList.add("is-empty-canvas");
+  if (typeof toggleChatPanel === "function" && chatPanelOpen) toggleChatPanel(false);
   document.getElementById("sidebar-evidence").innerHTML =
     `<span class="mono-sm">Run a check or upload a file to inspect evidence.</span>`;
   document.querySelectorAll(".preset-pill").forEach((p) => p.classList.remove("active"));
@@ -3197,6 +3198,7 @@ function setModalOpen(isOpen, tab = "file", { fromRect = null } = {}) {
     _modalAnimTimer = null;
   }
   if (isOpen) {
+    if (typeof toggleChatPanel === "function" && chatPanelOpen) toggleChatPanel(false);
     document.getElementById("modal-input-view").classList.remove("hidden");
     document.getElementById("modal-loading-view").classList.add("hidden");
     document.getElementById("modal-err").classList.add("hidden");
