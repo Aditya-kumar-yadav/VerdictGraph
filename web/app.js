@@ -3182,44 +3182,29 @@ function ensureEqBars() {
 
 function setProgressRing(pct, labelText) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-  ensureEqBars();
-  const eq = document.getElementById("load-eq-bars");
   const pctEl = document.getElementById("ring-pct");
-  const doneEl = document.getElementById("done-circle");
-  const parseEl = document.getElementById("orb-stage-parse");
-  const vecEl = document.getElementById("orb-stage-vec");
-  const boxParse = document.getElementById("stage-box-parse");
-  const boxVec = document.getElementById("stage-box-vec");
-  const boxStore = document.getElementById("stage-box-store");
-
-  if (eq) {
-    const bars = Array.from(eq.children);
-    const litCount = Math.round((clamped / 100) * bars.length);
-    bars.forEach((b, idx) => {
-      b.classList.toggle("is-lit", idx < litCount);
-      b.classList.toggle("is-head", clamped < 100 && idx === litCount - 1 && litCount > 0);
-    });
-  }
-  if (pctEl) pctEl.textContent = `${clamped}%`;
+  const fillEl = document.getElementById("morph-fill");
+  const pillEl = document.getElementById("morph-pill");
+  const stageEl = document.getElementById("morph-stage");
+  const extEl = document.getElementById("load-ext-badge");
   const lbl = document.getElementById("loading-label");
-  if (lbl) lbl.textContent = labelText;
 
-  if (parseEl) parseEl.textContent = clamped < 40 ? "Scanning…" : "Extracted ✓";
-  if (vecEl) vecEl.textContent = clamped < 50 ? "Pending" : clamped < 92 ? "Embedding…" : "384-dim ✓";
-  if (boxParse) {
-    boxParse.classList.toggle("is-active", clamped < 40);
-    boxParse.classList.toggle("is-done", clamped >= 40);
-  }
-  if (boxVec) {
-    boxVec.classList.toggle("is-active", clamped >= 40 && clamped < 92);
-    boxVec.classList.toggle("is-done", clamped >= 92);
-  }
-  if (boxStore) {
-    boxStore.classList.toggle("is-active", clamped >= 92 && clamped < 100);
-    boxStore.classList.toggle("is-done", clamped >= 100);
+  if (pctEl) pctEl.textContent = `${clamped}%`;
+  if (fillEl) fillEl.style.width = `${clamped}%`;
+  if (lbl) lbl.textContent = labelText || "";
+
+  if (extEl) {
+    const t = (extEl.textContent || "").toUpperCase();
+    extEl.classList.toggle("is-img", ["PNG", "JPG", "JPEG", "WEBP"].includes(t));
+    extEl.classList.toggle("is-doc", !["PDF", "PNG", "JPG", "JPEG", "WEBP"].includes(t));
   }
 
-  if (doneEl) doneEl.classList.toggle("hidden", clamped < 100);
+  const isDone = clamped >= 100;
+  if (stageEl) stageEl.classList.toggle("is-done", isDone);
+  if (pillEl) {
+    pillEl.classList.toggle("is-done", isDone);
+    if (!isDone) pillEl.classList.remove("is-done-compact");
+  }
 }
 
 function renderUploadedDocGraph(data) {
@@ -3657,9 +3642,12 @@ async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") 
     const data = await doRequestFn();
     clearInterval(ticker);
     setProgressRing(92, data.cache_hit ? "Loaded from SHA-256 cache ✓" : "Rendering graph nodes & safeguards…");
-    await new Promise((r) => setTimeout(r, data.cache_hit ? 40 : 80));
+    await new Promise((r) => setTimeout(r, data.cache_hit ? 60 : 120));
     setProgressRing(100, data.cache_hit ? "Instant cache hit · Teamwork Graph" : "Compiled into VerdictGraph Store");
-    await new Promise((r) => setTimeout(r, data.cache_hit ? 120 : 180));
+    await new Promise((r) => setTimeout(r, 340));
+    const mp = document.getElementById("morph-pill");
+    if (mp) mp.classList.add("is-done-compact");
+    await new Promise((r) => setTimeout(r, 260));
 
     setModalOpen(false);
     closeDrawer();
@@ -4598,9 +4586,14 @@ async function exportAuditReport() {
       setModalOpen(true, "file");
       const inpView = document.getElementById("modal-input-view");
       const loadView = document.getElementById("modal-loading-view");
+      const nameEl = document.getElementById("load-file-name");
+      const extEl = document.getElementById("load-ext-badge");
+      const pickedName = newlyAdded[0].file.name;
+      if (nameEl) nameEl.textContent = newlyAdded.length > 1 ? `${newlyAdded.length} files (${pickedName})` : pickedName;
+      if (extEl) extEl.textContent = (pickedName.split(".").pop() || "DOC").toUpperCase().slice(0, 4);
       if (inpView) inpView.classList.add("hidden");
       if (loadView) loadView.classList.remove("hidden");
-      setProgressRing(24, `Scanning ${newlyAdded[0].file.name}…`);
+      setProgressRing(24, `Scanning ${pickedName}…`);
       await Promise.all(
         newlyAdded.map((entry, idx) =>
           prescanQueuedItem(entry, pendingFiles.indexOf(entry) >= 0 ? pendingFiles.indexOf(entry) : idx)
@@ -4619,6 +4612,35 @@ async function exportAuditReport() {
     dz.classList.remove("drag");
     if (e.dataTransfer.files && e.dataTransfer.files.length) setPickedFiles(e.dataTransfer.files);
   });
+
+  // Allow dragging & dropping files directly onto the main canvas with "Release to upload" mint pill
+  const vpEl = document.getElementById("canvas-viewport");
+  const dropPill = document.getElementById("canvas-drop-pill");
+  if (vpEl && dropPill) {
+    let dragDepth = 0;
+    vpEl.addEventListener("dragenter", (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+      e.preventDefault();
+      dragDepth += 1;
+      dropPill.classList.remove("hidden");
+    });
+    vpEl.addEventListener("dragover", (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+      e.preventDefault();
+    });
+    vpEl.addEventListener("dragleave", () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) dropPill.classList.add("hidden");
+    });
+    vpEl.addEventListener("drop", (e) => {
+      dragDepth = 0;
+      dropPill.classList.add("hidden");
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        e.preventDefault();
+        setPickedFiles(e.dataTransfer.files);
+      }
+    });
+  }
   const clearQueueBtn = document.getElementById("btn-clear-queue");
   if (clearQueueBtn) {
     clearQueueBtn.addEventListener("click", () => {
