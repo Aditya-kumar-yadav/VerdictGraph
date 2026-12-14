@@ -4729,10 +4729,14 @@ async function exportAuditReport() {
   }
   setBotMood("neutral");
 
-  // Support optional ?trap=trap1..trap4 deep-link, defaulting to trap1 so the full graph loads immediately!
+  // Support optional ?trap=trap1..trap4 deep-link, otherwise start on the input folder view!
   const urlParams = new URLSearchParams(window.location.search);
   const trapParam = urlParams.get("trap");
-  await runTrap(trapParam && TRAPS[trapParam] ? trapParam : "trap1");
+  if (trapParam && TRAPS[trapParam]) {
+    await runTrap(trapParam);
+  } else {
+    clearCanvas();
+  }
 }
 
 bootstrap();
