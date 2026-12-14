@@ -4596,18 +4596,6 @@ async function exportAuditReport() {
     renderUploadQueue();
     if (wasModalHidden && newlyAdded.length > 0) {
       setModalOpen(true, "file");
-      const inpView = document.getElementById("modal-input-view");
-      const loadView = document.getElementById("modal-loading-view");
-      if (inpView) inpView.classList.add("hidden");
-      if (loadView) loadView.classList.remove("hidden");
-      setProgressRing(24, `Scanning ${newlyAdded[0].file.name}…`);
-      await Promise.all(
-        newlyAdded.map((entry, idx) =>
-          prescanQueuedItem(entry, pendingFiles.indexOf(entry) >= 0 ? pendingFiles.indexOf(entry) : idx)
-        )
-      );
-      await handleModalSubmit();
-      return;
     }
     newlyAdded.forEach((entry, idx) => prescanQueuedItem(entry, pendingFiles.indexOf(entry) >= 0 ? pendingFiles.indexOf(entry) : idx));
   };
