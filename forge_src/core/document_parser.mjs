@@ -18,9 +18,46 @@ const CLAUSE_HEADING_RE =
 const INLINE_BRACKET_ID_RE = /\[([A-Z]{2,10}-(?:Art\d+(?:\.\d+)?|[A-Z0-9.-]{1,16}))\]/i;
 const INLINE_EXPLICIT_ID_RE = /^(?:Clause\s+|Section\s+)?([A-Z]{2,10}-(?:Art\d+(?:\.\d+)?|[A-Z0-9.-]+))(?=\s*(?:[:\-—(]|\s|$))/i;
 const OVERRIDE_ITEM_RE = /^([A-Za-z0-9_.-]+)(?:\s*\((.+)\))?$/;
-const INLINE_OVERRIDE_RE = /\b(?:overrides?|supersedes?|notwithstanding(?:\s+anything\s+in)?)\b[:\s]+([^\n;]+)/gi;
-const REVERSE_OVERRIDE_RE = /\b(?:subject\s+to|except\s+as\s+(?:provided|set\s+forth)\s+in)\b[:\s]+(?:clause\s+|section\s+)?([^\n;]+)/gi;
+const INLINE_OVERRIDE_RE = /\b(?:overrides?|supersedes?|notwithstanding(?:\s+anything\s+in)?|except\s+as\s+(?:provided|set\s+forth)\s+in)\b[:\s]+(?:clause\s+|section\s+)?([^\n;]+)/gi;
+const REVERSE_OVERRIDE_RE = /\bsubject\s+to\b[:\s]+(?:clause\s+|section\s+)?([^\n;]+)/gi;
 const CLAUSE_ID_TOKEN_RE = /^(?:[A-Z]{2,10}-[A-Za-z0-9.-]+|\d+(?:\.\d+)+)$/i;
+const FRAMEWORK_CONTROL_RE = /\b(?:HIPAA-[A-Za-z0-9.-]+|GDPR-Art\d+(?:\.\d+)?|SOC2-[A-Za-z0-9.-]+|PCI-DSS(?:-[A-Za-z0-9.-]+)?|ISO-?\d{4,5}(?:-[A-Za-z0-9.-]+)?)\b/gi;
+
+function extractFrameworkControls(text = '', reqs = [], whens = [], unlesses = []) {
+  const guardSet = new Set([...(reqs || []), ...(whens || []), ...(unlesses || [])].map((x) => String(x).toUpperCase()));
+  const found = [];
+  FRAMEWORK_CONTROL_RE.lastIndex = 0;
+  let m;
+  while ((m = FRAMEWORK_CONTROL_RE.exec(String(text || ''))) !== null) {
+    const tok = m[0].replace(/\.$/, '');
+    if (tok && !guardSet.has(tok.toUpperCase()) && !found.includes(tok)) {
+      found.push(tok);
+    }
+  }
+  return found;
+}
+
+function propagateOverrideScope(clauses = [], edges = []) {
+  const byId = new Map(clauses.map((c) => [c.id, c]));
+  const GENERIC_ACTORS = new Set(['Unspecified', 'Organization', 'All Staff', '']);
+  const GENERIC_ACTIONS = new Set(['Unspecified', 'ComplyWithPolicy', 'GENERAL_ACTION', '']);
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (const e of edges) {
+      if (e.type !== 'OVERRIDES') continue;
+      const child = byId.get(e.from);
+      const parent = byId.get(e.to);
+      if (!child || !parent) continue;
+      if (GENERIC_ACTORS.has(child.actor || '') && parent.actors && parent.actors.length > 0 && !GENERIC_ACTORS.has(parent.actor || '')) {
+        child.actors = [...parent.actors];
+        child.actor = parent.actors[0];
+      }
+      if (GENERIC_ACTIONS.has(child.action || '') && parent.actions && parent.actions.length > 0 && !GENERIC_ACTIONS.has(parent.action || '')) {
+        child.actions = [...parent.actions];
+        child.action = parent.actions[0];
+      }
+    }
+  }
+}
 const INLINE_APPLIES_RE = /\bapplies\s+to\s+([A-Za-z0-9_,\s-]+?)(?:\.|;|\n|$)/gi;
 const INLINE_REQUIRES_RE = /\brequires?\s+([A-Za-z0-9_,\s-]+?)(?:\.|;|\n|$)/gi;
 const INLINE_WHEN_RE = /\bwhen\s+([A-Za-z0-9_,\s-]+?)(?:\.|;|\n|$)/gi;
@@ -42,6 +79,7 @@ const ERRATIC_OCR_CASE_RE = /\b[A-Za-z]*(?:[a-z][A-Z][a-z]{1,2}[A-Z]|[A-Z]{2,}[a
 
 export function normalizeOcrSpacing(text = '') {
   return String(text || '')
+    .replace(/\b([A-Z]{2,10}-)\s+([A-Z0-9.-]+)/g, '$1$2')
     .replace(/\bClause([A-Z]{2,10}-(?:Art\d+(?:\.\d+)?|[A-Z0-9.-]+))/gi, 'Clause $1')
     .replace(/([A-Za-z0-9])\(/g, '$1 (')
     .replace(/\)([A-Za-z0-9])/g, ') $1')
@@ -914,7 +952,7 @@ export function parseFreeformDocument({
       whenControls,
       unlessControls,
       exempts: [],
-      controls: requires.slice(0, 2),
+      controls: extractFrameworkControls(bodyText, requires, whenControls, unlessControls),
       ownerName,
       ownerTeam,
     });
@@ -926,6 +964,7 @@ export function parseFreeformDocument({
       (validClauseIds.has(e.from) || /^(?:POL|PRIV|GDPR|FIN|PCI|SOC|HIPAA|SEC)-/i.test(e.from)) &&
       (validClauseIds.has(e.to) || /^(?:POL|PRIV|GDPR|FIN|PCI|SOC|HIPAA|SEC)-/i.test(e.to)),
   );
+  propagateOverrideScope(clauses, verifiedEdges);
 
   return {
     sha256: computeSha256(rawText),
@@ -1106,7 +1145,11 @@ export function clausesFromLlmExtraction(filename, extracted, textHint = '') {
         whenControls: whenConds,
         unlessControls: unlConds,
         exempts: Array.isArray(item.exempts) ? item.exempts.map(String) : [],
-        controls: Array.isArray(item.controls) ? item.controls.map(String) : reqs.slice(0, 2),
+        controls: (() => {
+          const guardUpper = new Set([...reqs, ...whenConds, ...unlConds].map((x) => String(x).replace(/[_\s-]+/g, '').toUpperCase()));
+          const rawCtrls = Array.isArray(item.controls) ? item.controls.map(String).filter((c) => !guardUpper.has(c.replace(/[_\s-]+/g, '').toUpperCase())) : [];
+          return rawCtrls.length ? rawCtrls : extractFrameworkControls(quote, reqs, whenConds, unlConds);
+        })(),
         ownerName: 'Vision OCR Extracted',
         ownerTeam: 'Uploaded Evidence',
       });
@@ -1121,6 +1164,7 @@ export function clausesFromLlmExtraction(filename, extracted, textHint = '') {
         });
       });
     });
+    propagateOverrideScope(clauses, edges);
     return { clauses, edges };
   }
 
