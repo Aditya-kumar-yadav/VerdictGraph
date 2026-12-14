@@ -3368,7 +3368,8 @@ function renderUploadedDocGraph(data) {
     });
   });
 
-  const condList = Array.from(condSet).slice(0, 5);
+  const condList = Array.from(condSet).slice(0, 7);
+  const wiredFromClause = new Set();
   const verdictX = condList.length > 0 ? 1164 : 810;
   condList.forEach((cond, cIdx) => {
     const condNodeId = `cond-up-${cond}`;
@@ -3400,6 +3401,7 @@ function renderUploadedDocGraph(data) {
     });
     shown.forEach((c) => {
       if ((c.requires || []).includes(cond)) {
+        wiredFromClause.add(c.id);
         wires.push({
           from: `out-${c.id}`,
           to: `in-cond-${cond}`,
@@ -3411,7 +3413,9 @@ function renderUploadedDocGraph(data) {
           kind: "normal",
           reason: `${c.id} requires safeguard ${cond}`,
         });
-      } else if ((c.unless_conds || []).includes(cond)) {
+      }
+      if ((c.unless_conds || []).includes(cond)) {
+        wiredFromClause.add(c.id);
         wires.push({
           from: `out-${c.id}`,
           to: `in-cond-${cond}`,
@@ -3423,7 +3427,9 @@ function renderUploadedDocGraph(data) {
           kind: "exception",
           reason: `${c.id} lifted when ${cond} holds`,
         });
-      } else if ((c.triggered_by || []).includes(cond)) {
+      }
+      if ((c.triggered_by || []).includes(cond)) {
+        wiredFromClause.add(c.id);
         wires.push({
           from: `out-${c.id}`,
           to: `in-cond-${cond}`,
@@ -3448,6 +3454,24 @@ function renderUploadedDocGraph(data) {
       kind: "normal",
       reason: `${cond} gates final verdict`,
     });
+  });
+
+  // Guarantee no clause card hangs without an outgoing connection to VerdictGraph Ready
+  shown.forEach((c) => {
+    const alreadyDirect = (c.requires || []).length === 0 && (c.unless_conds || []).length === 0 && (c.triggered_by || []).length === 0;
+    if (!alreadyDirect && !wiredFromClause.has(c.id)) {
+      wires.push({
+        from: `out-${c.id}`,
+        to: "in-verdict",
+        fromNode: c.id,
+        toNode: "out-verdict",
+        isPrimary: true,
+        label: "INDEXED_IN",
+        color: c.effect === "DENY" ? WIRE_COLORS.VERDICT_DENY : WIRE_COLORS.VERDICT_ALLOW,
+        kind: "normal",
+        reason: `${c.id} indexed in VerdictGraph Store`,
+      });
+    }
   });
 
   if (overflowCount > 0) {
@@ -3676,10 +3700,19 @@ async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") 
   try {
     const data = await doRequestFn();
     clearInterval(ticker);
+    if (!data.cache_hit) {
+      const elapsedMs = performance.now() - loadStart;
+      if (elapsedMs < 350) {
+        setProgressRing(46, "Extracting policy clauses & rules…");
+        await new Promise((r) => setTimeout(r, 180));
+        setProgressRing(74, "Resolving Teamwork Graph & safeguards…");
+        await new Promise((r) => setTimeout(r, 180));
+      }
+    }
     setProgressRing(92, data.cache_hit ? "Loaded from SHA-256 cache ✓" : "Rendering graph nodes & safeguards…");
-    await new Promise((r) => setTimeout(r, data.cache_hit ? 40 : 80));
+    await new Promise((r) => setTimeout(r, data.cache_hit ? 40 : 120));
     setProgressRing(100, data.cache_hit ? "Instant cache hit · Teamwork Graph" : "Compiled into VerdictGraph Store");
-    await new Promise((r) => setTimeout(r, data.cache_hit ? 120 : 180));
+    await new Promise((r) => setTimeout(r, data.cache_hit ? 120 : 220));
 
     setModalOpen(false);
     closeDrawer();
