@@ -4565,10 +4565,13 @@ async function exportAuditReport() {
 
   const dz = document.getElementById("drop-zone");
   const fi = document.getElementById("file-input");
-  const setPickedFiles = (fileList) => {
+  const setPickedFiles = async (fileList) => {
     const incoming = Array.from(fileList || []).filter(Boolean);
     if (!incoming.length) return;
+    const uploadModalEl = document.getElementById("upload-modal");
+    const wasModalHidden = Boolean(uploadModalEl && uploadModalEl.classList.contains("hidden"));
     modalTab = "file";
+    if (wasModalHidden) pendingFiles = [];
     const existingKeys = new Set(pendingFiles.map((item) => `${item.file.name}:${item.file.size}:${item.file.lastModified}`));
     const newlyAdded = [];
     incoming.forEach((f) => {
@@ -4591,6 +4594,21 @@ async function exportAuditReport() {
     document.getElementById("modal-err").classList.add("hidden");
     fi.value = "";
     renderUploadQueue();
+    if (wasModalHidden && newlyAdded.length > 0) {
+      setModalOpen(true, "file");
+      const inpView = document.getElementById("modal-input-view");
+      const loadView = document.getElementById("modal-loading-view");
+      if (inpView) inpView.classList.add("hidden");
+      if (loadView) loadView.classList.remove("hidden");
+      setProgressRing(24, `Scanning ${newlyAdded[0].file.name}…`);
+      await Promise.all(
+        newlyAdded.map((entry, idx) =>
+          prescanQueuedItem(entry, pendingFiles.indexOf(entry) >= 0 ? pendingFiles.indexOf(entry) : idx)
+        )
+      );
+      await handleModalSubmit();
+      return;
+    }
     newlyAdded.forEach((entry, idx) => prescanQueuedItem(entry, pendingFiles.indexOf(entry) >= 0 ? pendingFiles.indexOf(entry) : idx));
   };
   fi.addEventListener("change", (e) => setPickedFiles(e.target.files));
@@ -4620,8 +4638,13 @@ async function exportAuditReport() {
   const backBtn = document.getElementById("btn-modal-back");
   if (backBtn) backBtn.addEventListener("click", () => setModalOpen(false));
 
-  document.getElementById("btn-empty-upload").addEventListener("click", () => setModalOpen(true, "file"));
-  document.getElementById("btn-hero-plus").addEventListener("click", launchPlusToUploadModal);
+  const openNativeFilePicker = () => {
+    if (!fi) return;
+    fi.value = "";
+    fi.click();
+  };
+  document.getElementById("btn-empty-upload").addEventListener("click", openNativeFilePicker);
+  document.getElementById("btn-hero-plus").addEventListener("click", openNativeFilePicker);
   document.getElementById("btn-close-modal").addEventListener("click", () => setModalOpen(false));
   document.getElementById("btn-view-uploaded").addEventListener("click", openPreviewModal);
   document.getElementById("btn-preview-uploaded").addEventListener("click", openPreviewModal);
