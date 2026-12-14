@@ -2546,6 +2546,40 @@ function appendBotAnswerTurn(data) {
           .map((o) => `──▶ ${esc(o.to)}`)
           .join(" ")}</div>`
       : "";
+function formatAnswerWithCitationChips(rawText) {
+  const escaped = esc(rawText || "");
+  return escaped.replace(
+    /\[?(\b(?:POL|PRIV|GDPR|FIN|PCI|SOC|HIPAA|SEC|MHS|ACB|CON|REG)-[A-Za-z0-9.-]*\d[A-Za-z0-9.-]*)\]?/g,
+    (full, cid) => `<button type="button" class="cite-chip" data-cid="${cid}" title="Focus ${cid} on canvas">${cid}</button>`
+  );
+}
+
+function focusCanvasNodeById(cid) {
+  if (!cid) return;
+  const node = graphNodes.find((n) => n.id === cid);
+  if (!node) {
+    openDrawer("inspect");
+    return;
+  }
+  selectedNodeId = cid;
+  updateWireHighlight();
+  document.querySelectorAll(".node-card").forEach((c) => {
+    c.classList.remove("selected", "cycle-pulse");
+    if (c.dataset.nodeId === cid) {
+      c.classList.add("selected", "cycle-pulse");
+      setTimeout(() => c.classList.remove("cycle-pulse"), 1800);
+    }
+  });
+  const vp = document.getElementById("canvas-viewport")?.getBoundingClientRect();
+  if (vp) {
+    const targetScale = Math.max(cam.scale || 0.85, 0.85);
+    targetCam.scale = targetScale;
+    targetCam.x = vp.width * 0.42 - (node.x + 122) * targetScale;
+    targetCam.y = vp.height * 0.45 - (node.y + 90) * targetScale;
+    kickSmoothZoom();
+  }
+}
+
   const proofCardsHtml =
     proofList.length > 0
       ? `<div class="proof-section">
@@ -2560,7 +2594,7 @@ function appendBotAnswerTurn(data) {
               return `<div class="proof-card ${effCls}">
                 <div class="proof-card-top">
                   <div class="proof-id-grp">
-                    <strong>${esc(p.id)}</strong>
+                    <button type="button" class="cite-chip" data-cid="${esc(p.id)}" title="Focus ${esc(p.id)} on canvas">${esc(p.id)}</button>
                     <span class="proof-eff">${esc(eff)}</span>
                     <span class="proof-role">${esc(role)}</span>
                   </div>
@@ -2590,12 +2624,31 @@ function appendBotAnswerTurn(data) {
         .join("")}</div>`
     : "";
   const missingList = ((res && res.missing_conditions) || []).filter((c) => c && c !== "MAP_POLICY_CLAUSE");
-  const whatIfBtn =
-    !hasSimFix && missingList.length > 0 && (!res || (res.active_clauses || []).length > 0)
-      ? `<button class="qp-chip chat-whatif" type="button" data-cond="${esc(missingList[0])}" style="align-self:flex-start;border-color:#635024;color:#ead089">
-          + Enable ${esc(missingList[0])} &amp; re-check →
-        </button>`
-      : "";
+  const minimalFixList = ((res && res.minimal_safeguard_set) || missingList).filter((c) => c && c !== "MAP_POLICY_CLAUSE");
+  const canCopilotFix = !hasSimFix && minimalFixList.length > 0 && (!res || (res.active_clauses || []).length > 0);
+  const whatIfBtn = canCopilotFix
+    ? `<div class="chat-copilot-bar">
+        <button class="chat-sim-all-btn" type="button" data-conds="${esc(minimalFixList.join(","))}" title="Flip required safeguards ON in the live graph">
+          ⚡ Simulate Fix on Canvas (${esc(minimalFixList.slice(0, 3).join(" + "))})
+        </button>
+        <button class="chat-post-jira-btn" type="button" title="Post verified ADF verdict to Jira issue">
+          Post to Jira (ADF)
+        </button>
+      </div>`
+    : (!isRefused && res && (res.active_clauses || []).length > 0
+      ? `<div class="chat-copilot-bar"><button class="chat-post-jira-btn" type="button" title="Post verified ADF verdict to Jira issue">Post to Jira (ADF)</button></div>`
+      : "");
+  const traceToolsHtml = res && (res.active_clauses || []).length > 0
+    ? `<details class="chat-trace-details">
+        <summary><span>[1/3] Intent → [2/3] Multi-Hop Graph → [3/3] Citation Audit</span><span>${res.latency_ms ?? 1} ms ▾</span></summary>
+        <div class="chat-trace-tools">
+          <span class="chat-tool-pill">evaluateClaim()</span>
+          ${minimalFixList.length ? `<span class="chat-tool-pill">solveMinimalSafeguardSet()</span>` : ""}
+          <span class="chat-tool-pill">verifyCitationsFailClosed()</span>
+          <span class="chat-tool-pill">requestGraph()</span>
+        </div>
+      </details>`
+    : "";
   const latencyVal = (res && res.latency_ms != null) ? res.latency_ms : data.latency_ms;
 
   const msgMood = moodForVerdict(res?.verdict, Boolean(data.cache_hit), Boolean(isRefused));
@@ -2617,7 +2670,8 @@ function appendBotAnswerTurn(data) {
             : ""
         }
         ${telemetryHtml}
-        <div class="chat-bot-ans">${esc(data.answer || (res && res.summary) || "")}</div>
+        ${traceToolsHtml}
+        <div class="chat-bot-ans">${formatAnswerWithCitationChips(data.answer || (res && res.summary) || "")}</div>
         ${deltaHtml}
         ${chainStripHtml}
         ${proofCardsHtml}
@@ -2712,6 +2766,42 @@ function appendBotAnswerTurn(data) {
       }
     });
   });
+  botDiv.querySelectorAll(".cite-chip").forEach((chip) => {
+    chip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      focusCanvasNodeById(chip.dataset.cid);
+    });
+  });
+
+  const simAllBtn = botDiv.querySelector(".chat-sim-all-btn");
+  if (simAllBtn) {
+    simAllBtn.addEventListener("click", async () => {
+      const conds = (simAllBtn.dataset.conds || "").split(",").map((s) => s.trim()).filter(Boolean);
+      conds.forEach((c) => currentState.conditions.add(c));
+      simAllBtn.textContent = "✓ Simulated on Canvas";
+      await evaluateCurrentState();
+      setBotMood("happy", 3200);
+    });
+  }
+
+  const chatPostJira = botDiv.querySelector(".chat-post-jira-btn");
+  if (chatPostJira) {
+    chatPostJira.addEventListener("click", async () => {
+      chatPostJira.textContent = "Posting…";
+      try {
+        const issueKey = currentState.action === "EXPORT_LEDGER" ? "FIN-204" : "CLM-101";
+        await apiFetch("/api/post-jira", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ issueKey }),
+        });
+        chatPostJira.textContent = "Posted to Jira ✓";
+      } catch {
+        chatPostJira.textContent = "Post to Jira (ADF)";
+      }
+    });
+  }
+
   const wi = botDiv.querySelector(".chat-whatif");
   if (wi) {
     wi.addEventListener("click", async () => {
