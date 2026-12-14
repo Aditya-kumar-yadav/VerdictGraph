@@ -2589,9 +2589,9 @@ function appendBotAnswerTurn(data) {
         })
         .join("")}</div>`
     : "";
-  const missingList = (res && res.missing_conditions) || [];
+  const missingList = ((res && res.missing_conditions) || []).filter((c) => c && c !== "MAP_POLICY_CLAUSE");
   const whatIfBtn =
-    !hasSimFix && missingList.length > 0
+    !hasSimFix && missingList.length > 0 && (!res || (res.active_clauses || []).length > 0)
       ? `<button class="qp-chip chat-whatif" type="button" data-cond="${esc(missingList[0])}" style="align-self:flex-start;border-color:#635024;color:#ead089">
           + Enable ${esc(missingList[0])} &amp; re-check →
         </button>`
