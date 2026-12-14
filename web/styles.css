@@ -2849,8 +2849,8 @@ body:not(.chat-open) .solver-orb-lg {
 .float-controls {
   position: absolute;
   top: 14px;
-  right: 24px;
-  max-width: calc(100% - 48px);
+  right: 28px;
+  max-width: calc(100% - 56px);
   z-index: 15;
   display: flex;
   background: #111113;
@@ -3070,8 +3070,8 @@ body.chat-open .float-legend {
 .float-legend {
   position: absolute;
   top: 56px;
-  right: 24px;
-  max-width: calc(100% - 48px);
+  right: 28px;
+  max-width: calc(100% - 56px);
   z-index: 15;
   display: flex;
   flex-direction: column;
