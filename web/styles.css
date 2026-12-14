@@ -4815,9 +4815,21 @@ body, html {
   background: #ffffff !important;
   color: #0f172a !important;
 }
-.dd-item:hover, .dd-item.active, .doc-row-item:hover, .doc-row-item.active, .doc-chip:hover, .doc-chip.active, .qp-chip:hover {
-  background: #f1f5f9 !important;
+.dd-item:hover, .doc-row-item:hover, .doc-row-item.active, .doc-chip:hover, .doc-chip.active, .qp-chip:hover {
+  background: #f8fafc !important;
   color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+.dd-item.active {
+  background: #fef2f2 !important;
+  color: #0f172a !important;
+  border: 1px solid #fca5a5 !important;
+  border-left: 3px solid #dc2626 !important;
+}
+.dd-item.active .dd-tag {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+  border-color: #dc2626 !important;
 }
 .dd-item small, .dd-caption, .bot-bubble-meta, .solver-titles span, .chat-key-lbl, .chat-key-badge {
   color: #64748b !important;
