@@ -320,6 +320,7 @@ async function extractPdfTextWithLayout(buffer, { allowOcr = true, filename = 'd
 }
 
 async function processUploadedPayload(filename, buffer, textOverride, byoKey, bypassCache = false) {
+  if (bypassCache) state.envLlmBlockedUntil = 0;
   const sha = computeSha256(buffer && buffer.length ? buffer : textOverride || filename);
   const llmMode = (canTryEnvLlm(byoKey) && resolveProviderFromKey(byoKey, process.env)) ? 'llm' : 'offline';
   const uploadCacheKey = `${sha}:${llmMode}`;
