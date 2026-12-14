@@ -4668,23 +4668,6 @@ async function exportAuditReport() {
     clearCanvas();
   });
 
-  const syncConfBtn = document.getElementById("btn-sync-confluence");
-  if (syncConfBtn) {
-    syncConfBtn.addEventListener("click", async () => {
-      const span = syncConfBtn.querySelector("span");
-      if (span) span.textContent = "Syncing…";
-      try {
-        const resp = await apiFetch("/api/sync-confluence", { method: "POST" });
-        const out = await resp.json();
-        await refreshGraphData();
-        if (span) span.textContent = `Synced (${out.syncedPages ?? 0})`;
-        setTimeout(() => { if (span) span.textContent = "Sync Confluence"; }, 2200);
-      } catch {
-        if (span) span.textContent = "Sync Confluence";
-      }
-    });
-  }
-
   const postJiraBtn = document.getElementById("btn-post-jira");
   if (postJiraBtn) {
     postJiraBtn.addEventListener("click", async () => {
@@ -4722,23 +4705,6 @@ async function exportAuditReport() {
       } catch {
         if (span) span.textContent = "+ Sub-Task";
       }
-    });
-  }
-
-  const seedBtn = document.getElementById("btn-seed-demo");
-  if (seedBtn) {
-    seedBtn.addEventListener("click", async () => {
-      const span = seedBtn.querySelector("span");
-      if (span) span.textContent = "Seeding…";
-      if (isInsideForgeIframe()) {
-        await window.ForgeBridge.invoke("seedDemoData", {});
-      } else {
-        await apiFetch("/api/reset-store", { method: "POST" });
-      }
-      await refreshGraphData();
-      await runTrap("trap1");
-      if (span) span.textContent = "Seeded ✓";
-      setTimeout(() => { if (span) span.textContent = "Seed Demo"; }, 2000);
     });
   }
 
