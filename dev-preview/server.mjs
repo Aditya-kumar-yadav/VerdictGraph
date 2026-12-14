@@ -534,7 +534,7 @@ function mapClauseForUi(c) {
     overrides: state.edges
       .filter((e) => e.from === c.id && e.type === 'OVERRIDES')
       .map((e) => ({ target_id: e.to, reason: e.label })),
-    controls: c.controls?.length ? c.controls : (c.requiredControls ?? []).slice(0, 2),
+    controls: c.controls ?? [],
   };
 }
 
