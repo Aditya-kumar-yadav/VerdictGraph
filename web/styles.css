@@ -4610,37 +4610,53 @@ body, html {
 }
 
 .hero-folder-btn:hover .vf-sheet-1,
+.hero-folder-btn.is-drag-over .vf-sheet-1,
 .empty-card:hover .vf-sheet-1,
+.empty-card.is-drag-over .vf-sheet-1,
 .up-dropzone:hover .vf-sheet-1,
 .up-dropzone.drag .vf-sheet-1 {
   transform: translate(-52px, -18px) rotate(-15deg) scale(1.04);
   box-shadow: 0 14px 28px rgba(15, 23, 42, 0.24);
 }
 .hero-folder-btn:hover .vf-sheet-2,
+.hero-folder-btn.is-drag-over .vf-sheet-2,
 .empty-card:hover .vf-sheet-2,
+.empty-card.is-drag-over .vf-sheet-2,
 .up-dropzone:hover .vf-sheet-2,
 .up-dropzone.drag .vf-sheet-2 {
   transform: translate(-24px, -22px) rotate(1deg) scale(1.04);
   box-shadow: 0 14px 28px rgba(15, 23, 42, 0.24);
 }
 .hero-folder-btn:hover .vf-sheet-3,
+.hero-folder-btn.is-drag-over .vf-sheet-3,
 .empty-card:hover .vf-sheet-3,
+.empty-card.is-drag-over .vf-sheet-3,
 .up-dropzone:hover .vf-sheet-3,
 .up-dropzone.drag .vf-sheet-3 {
   transform: translate(-2px, -15px) rotate(13deg) scale(1.04);
   box-shadow: 0 14px 28px rgba(15, 23, 42, 0.24);
 }
 .hero-folder-btn:hover .vf-folder-front,
+.hero-folder-btn.is-drag-over .vf-folder-front,
 .empty-card:hover .vf-folder-front,
+.empty-card.is-drag-over .vf-folder-front,
 .up-dropzone:hover .vf-folder-front,
 .up-dropzone.drag .vf-folder-front {
   transform: rotateX(-24deg) translateY(2px);
 }
 .hero-folder-btn:hover .vf-folder-front::after,
+.hero-folder-btn.is-drag-over .vf-folder-front::after,
 .empty-card:hover .vf-folder-front::after,
+.empty-card.is-drag-over .vf-folder-front::after,
 .up-dropzone:hover .vf-folder-front::after,
 .up-dropzone.drag .vf-folder-front::after {
   left: 140%;
+}
+.empty-card.is-drag-over {
+  border: 1.5px dashed #0f172a !important;
+  background: #f8fafc !important;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.12) !important;
+  transform: scale(1.015);
 }
 .ask-btn {
   background: #0f172a !important;
