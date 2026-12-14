@@ -1979,6 +1979,57 @@ function updateSidePanels(res, cmp = null) {
   requestAnimationFrame(drawWires);
 }
 
+const BOT_EYE_SVGS = {
+  neutral: `<svg viewBox="0 0 36 18" fill="none"><rect x="7" y="3" width="5.5" height="12" rx="2.75" fill="#ffffff"/><rect x="23.5" y="3" width="5.5" height="12" rx="2.75" fill="#ffffff"/></svg>`,
+  happy: `<svg viewBox="0 0 36 18" fill="none"><path d="M5.5 12.5L10.5 6.5L15.5 12.5" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.5 12.5L25.5 6.5L30.5 12.5" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  cute: `<svg viewBox="0 0 36 18" fill="none"><path d="M5.5 11.5Q10.5 6 15.5 11.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/><path d="M20.5 11.5Q25.5 6 30.5 11.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/><circle cx="5.5" cy="14" r="2.2" fill="#fb7185" opacity="0.72"/><circle cx="30.5" cy="14" r="2.2" fill="#fb7185" opacity="0.72"/></svg>`,
+  sparkle: `<svg viewBox="0 0 36 18" fill="none"><path d="M10 2L11.7 7.3L17 9L11.7 10.7L10 16L8.3 10.7L3 9L8.3 7.3Z" fill="#e0f2fe"/><path d="M26 2L27.7 7.3L33 9L27.7 10.7L26 16L24.3 10.7L19 9L24.3 7.3Z" fill="#e0f2fe"/></svg>`,
+  thinking: `<svg viewBox="0 0 36 18" fill="none"><rect x="6" y="9" width="8.5" height="3" rx="1.5" fill="#ffffff"/><rect x="20.5" y="9" width="8.5" height="3" rx="1.5" fill="#ffffff"/><path d="M28.5 3.6C28.5 2.4 29.5 1.6 30.8 1.6C32.1 1.6 33 2.3 33 3.4C33 4.3 32.1 4.8 31.2 5.3V6.3" stroke="#93c5fd" stroke-width="1.6" stroke-linecap="round"/><circle cx="31.2" cy="8.1" r="0.9" fill="#93c5fd"/></svg>`,
+  alert: `<svg viewBox="0 0 36 18" fill="none"><path d="M6 5.5L14.5 9.5C14.2 12.2 12 14 9.5 14C6.8 14 5.2 11.6 6 5.5Z" fill="#fecaca"/><path d="M30 5.5L21.5 9.5C21.8 12.2 24 14 26.5 14C29.2 14 30.8 11.6 30 5.5Z" fill="#fecaca"/></svg>`,
+  conflict: `<svg viewBox="0 0 36 18" fill="none"><path d="M6 5.5L13.5 9L6 12.5" stroke="#fde68a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M30 5.5L22.5 9L30 12.5" stroke="#fde68a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+};
+
+let currentBotBaseMood = "neutral";
+let botMoodTimer = null;
+
+function renderOrbMood(orb, mood) {
+  if (!orb) return;
+  const safeMood = BOT_EYE_SVGS[mood] ? mood : "neutral";
+  orb.setAttribute("data-mood", safeMood);
+  orb.querySelectorAll(".ai-eye").forEach((el) => el.remove());
+  let eyesWrap = orb.querySelector(".ai-face-eyes");
+  if (!eyesWrap) {
+    eyesWrap = document.createElement("span");
+    eyesWrap.className = "ai-face-eyes";
+    eyesWrap.setAttribute("aria-hidden", "true");
+    const dots = orb.querySelector(".ai-dots");
+    if (dots) orb.insertBefore(eyesWrap, dots);
+    else orb.appendChild(eyesWrap);
+  }
+  eyesWrap.innerHTML = BOT_EYE_SVGS[safeMood];
+}
+
+function setBotMood(mood, revertMs = 0) {
+  if (botMoodTimer) {
+    clearTimeout(botMoodTimer);
+    botMoodTimer = null;
+  }
+  document.querySelectorAll(".solver-orb:not(.solver-orb-sm)").forEach((orb) => renderOrbMood(orb, mood));
+  if (revertMs > 0) {
+    botMoodTimer = setTimeout(() => {
+      document.querySelectorAll(".solver-orb:not(.solver-orb-sm)").forEach((orb) => renderOrbMood(orb, currentBotBaseMood));
+    }, revertMs);
+  }
+}
+
+function moodForVerdict(verdict, cacheHit = false, refused = false) {
+  if (cacheHit) return "sparkle";
+  if (refused || verdict === "DENIED") return "alert";
+  if (verdict === "AMBIGUOUS_CONFLICT") return "conflict";
+  if (verdict === "ALLOWED") return "happy";
+  return "neutral";
+}
+
 async function evaluateCurrentState() {
   const resp = await apiFetch("/api/evaluate", {
     method: "POST",
@@ -1991,6 +2042,8 @@ async function evaluateCurrentState() {
   });
   const res = await resp.json();
   currentState.lastRes = res;
+  currentBotBaseMood = moodForVerdict(res?.verdict);
+  setBotMood(currentBotBaseMood);
   updateSidePanels(res, null);
 }
 
@@ -2213,9 +2266,10 @@ async function runAskQuestion(overrideQuestion = null) {
 
   const typingDiv = document.createElement("div");
   typingDiv.className = "chat-thinking";
-  typingDiv.innerHTML = `<span class="solver-orb solver-orb-sm solver-orb-pulse" aria-hidden="true"><i class="ai-eye"></i><i class="ai-eye"></i></span><span>Traversing VerdictGraph &amp; verifying citations…</span>`;
+  typingDiv.innerHTML = `<span class="solver-orb solver-orb-sm solver-orb-pulse" data-mood="thinking" aria-hidden="true"><span class="ai-face-eyes">${BOT_EYE_SVGS.thinking}</span></span><span>Traversing VerdictGraph &amp; verifying citations…</span>`;
   box.appendChild(typingDiv);
   box.scrollTop = box.scrollHeight;
+  setBotMood("thinking");
 
   const selClauseNode = graphNodes.find((n) => n.id === selectedNodeId && n.clause);
   try {
@@ -2247,8 +2301,11 @@ async function runAskQuestion(overrideQuestion = null) {
       currentState.conditions = new Set(data.inferred_scenario.conditions || []);
     }
     if (data.graph_result) updateSidePanels(data.graph_result);
+    const ansMood = moodForVerdict(data.graph_result?.verdict, Boolean(data.cache_hit), Boolean(data.refused));
+    setBotMood(ansMood === "neutral" ? "happy" : ansMood, 3400);
     appendBotAnswerTurn(data);
   } catch (err) {
+    setBotMood("alert", 3000);
     typingDiv.textContent = `Error: ${err.message || "Could not evaluate question."}`;
   }
 }
@@ -2376,11 +2433,13 @@ function appendBotAnswerTurn(data) {
       : "";
   const latencyVal = (res && res.latency_ms != null) ? res.latency_ms : data.latency_ms;
 
+  const msgMood = moodForVerdict(res?.verdict, Boolean(data.cache_hit), Boolean(isRefused));
+  const finalMsgMood = msgMood === "neutral" ? "happy" : msgMood;
   const botDiv = document.createElement("div");
   botDiv.className = "chat-msg";
   botDiv.innerHTML = `
     <div class="chat-bot-row">
-      <span class="solver-orb solver-orb-sm" aria-hidden="true"><i class="ai-eye"></i><i class="ai-eye"></i></span>
+      <span class="solver-orb solver-orb-sm" data-mood="${finalMsgMood}" aria-hidden="true"><span class="ai-face-eyes">${BOT_EYE_SVGS[finalMsgMood] || BOT_EYE_SVGS.happy}</span></span>
       <div class="chat-bot-content">
         ${
           showMeta
@@ -3395,6 +3454,7 @@ async function runBotCacheCompile(doRequestFn, fileName = "policy_pack.pdf") {
     dock.classList.remove("is-cache-done");
     dock.classList.add("is-cache-thinking");
   }
+  setBotMood("thinking");
   if (metaEl) metaEl.textContent = `SHA-256 Cache Hit · Skipping LLM (${fileName})`;
   if (bubble) bubble.classList.remove("hidden");
 
@@ -3409,6 +3469,7 @@ async function runBotCacheCompile(doRequestFn, fileName = "policy_pack.pdf") {
       dock.classList.remove("is-cache-thinking");
       dock.classList.add("is-cache-done");
     }
+    setBotMood("sparkle", 3400);
     if (metaEl) {
       const rules = data?.clause_count ?? 0;
       metaEl.textContent = `SHA-256 Cache Hit · 0 LLM calls · ${rules} rule${rules === 1 ? "" : "s"} loaded`;
@@ -4559,6 +4620,17 @@ async function exportAuditReport() {
   const floatAddBtn = document.getElementById("btn-float-add");
   if (floatAddBtn) floatAddBtn.addEventListener("click", () => setModalOpen(true, "file"));
   document.getElementById("btn-clear-canvas").addEventListener("click", clearCanvas);
+
+  const dockBtn = document.getElementById("dock-chat");
+  if (dockBtn) {
+    dockBtn.addEventListener("mouseenter", () => {
+      if (!document.body.classList.contains("is-bot-cache-center")) setBotMood("cute");
+    });
+    dockBtn.addEventListener("mouseleave", () => {
+      if (!document.body.classList.contains("is-bot-cache-center")) setBotMood(currentBotBaseMood);
+    });
+  }
+  setBotMood("neutral");
 
   // Support optional ?trap=trap1..trap4 deep-link, otherwise start clean!
   const urlParams = new URLSearchParams(window.location.search);

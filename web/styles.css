@@ -4671,6 +4671,49 @@ body, html {
   box-shadow: 0 0 6px rgba(255, 255, 255, 0.45) !important;
 }
 .ai-dots i { background: #ffffff !important; }
+.ai-face-eyes {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 78%;
+  height: 54%;
+  pointer-events: none;
+}
+.ai-face-eyes svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  animation: curiousEyes 6.4s ease-in-out infinite;
+}
+.solver-orb[data-mood="thinking"] .ai-face-eyes svg {
+  animation: botThinkBounce 1.1s ease-in-out infinite;
+}
+.solver-orb[data-mood="sparkle"] .ai-face-eyes svg {
+  animation: botSparklePop 0.9s ease-in-out infinite;
+}
+.solver-orb[data-mood="conflict"] .ai-face-eyes svg {
+  animation: botDizzyWobble 1.2s ease-in-out infinite;
+}
+.solver-orb-sm .ai-face-eyes {
+  width: 82%;
+  height: 60%;
+}
+.solver-orb-sm .ai-face-eyes svg {
+  animation: none;
+}
+@keyframes botThinkBounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1px); }
+}
+@keyframes botSparklePop {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+}
+@keyframes botDizzyWobble {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-4deg); }
+  75% { transform: rotate(4deg); }
+}
 .chat-user-bubble {
   background: #0f172a !important;
   color: #ffffff !important;
