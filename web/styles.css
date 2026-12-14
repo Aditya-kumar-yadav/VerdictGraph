@@ -4993,22 +4993,28 @@ body.modal-open .ai-face-eyes svg { animation-play-state: paused !important; }
   border: 1px solid #e2e8f0 !important;
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08) !important;
 }
-.center-panel {
+.center-panel,
+.up-stage {
   contain: layout style paint;
   transform: translateZ(0);
   will-change: transform, opacity;
 }
-.cp-main, .cp-card, .ev-card, .doc-rule-card, .clash-btn-card {
+.up-queue-list {
+  contain: content;
+  overscroll-behavior: contain;
+}
+.cp-main, .cp-card, .ev-card, .doc-rule-card, .clash-btn-card, .up-q-card {
   background: #ffffff !important;
   color: #0f172a !important;
   border: 1px solid #e2e8f0 !important;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
 }
+.up-q-status.is-done { color: #059669 !important; font-weight: 600 !important; }
 .cp-body, .cp-rail {
   contain: content;
   overscroll-behavior: contain;
 }
-.ev-card, .doc-rule-card, .clash-btn-card {
+.ev-card, .doc-rule-card, .clash-btn-card, .up-q-card {
   contain: layout style;
 }
 .cp-rail {
