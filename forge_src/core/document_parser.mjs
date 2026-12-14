@@ -1169,17 +1169,26 @@ export function clausesFromLlmExtraction(filename, extracted, textHint = '') {
       });
 
       ovList.forEach((target) => {
-        edges.push({
-          id: `edge-vis-${edges.length + 1}`,
-          from: id,
-          to: String(target),
-          type: 'OVERRIDES',
-          label: `${id} overrides ${target}`,
-        });
+        const rawT = String(target).trim();
+        const aliasMatch = /^(?:CLAUSE|VIS|RULE)-(\d+)$/i.exec(rawT);
+        const mappedTarget = aliasMatch && clauses[Number(aliasMatch[1]) - 1]
+          ? clauses[Number(aliasMatch[1]) - 1].id
+          : rawT;
+        if (!edges.some((e) => e.from === id && e.to === mappedTarget && e.type === 'OVERRIDES')) {
+          edges.push({
+            id: `edge-vis-${edges.length + 1}`,
+            from: id,
+            to: mappedTarget,
+            type: 'OVERRIDES',
+            label: `${id} overrides ${mappedTarget}`,
+          });
+        }
       });
     });
-    propagateOverrideScope(clauses, edges);
-    return { clauses, edges };
+    const validVisIds = new Set(clauses.map((c) => c.id));
+    const cleanVisEdges = edges.filter((e) => validVisIds.has(e.from) && validVisIds.has(e.to));
+    propagateOverrideScope(clauses, cleanVisEdges);
+    return { clauses, edges: cleanVisEdges };
   }
 
   if (extracted.summary) {
