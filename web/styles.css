@@ -1248,9 +1248,14 @@ body.chat-open .edge-dock {
   color: #a1a1aa;
   line-height: 1.38;
 }
-.bot-rerun-btn {
+.bot-bubble-actions {
   margin-top: 8px;
-  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bot-rerun-btn {
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1267,7 +1272,24 @@ body.chat-open .edge-dock {
   transition: background 0.14s ease, transform 0.14s ease;
 }
 .bot-rerun-btn:hover { background: #1e293b; transform: translateY(-1px); }
-.bot-rerun-btn.hidden { display: none; }
+.bot-keep-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+.bot-keep-btn:hover { background: #f1f5f9; color: #0f172a; }
+.bot-rerun-btn.hidden,
+.bot-keep-btn.hidden { display: none; }
 
 /* RIGHT-SIDE FLOATING SOLVER PLAYGROUND (IMAGE-4 DARK GLASS + GLOWING ORB) */
 .ai-chat-panel {
