@@ -3217,11 +3217,18 @@ function ensureEqBars() {
 
 function setProgressRing(pct, labelText) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  const modal = document.getElementById("upload-modal");
   const pctEl = document.getElementById("ring-pct");
   const doneEl = document.getElementById("done-circle");
   const lbl = document.getElementById("loading-label");
   const fillEl = document.getElementById("dial-bar-fill");
   const rotor = document.getElementById("dial-rotor");
+
+  if (modal && clamped < 100) {
+    modal.classList.remove("is-complete-green", "is-fading-out");
+  } else if (modal && clamped >= 100) {
+    modal.classList.add("is-complete-green");
+  }
 
   if (pctEl) pctEl.textContent = `${clamped}%`;
   if (lbl) lbl.textContent = labelText || "";
@@ -3745,19 +3752,21 @@ async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") 
       }
     }
     setProgressRing(92, data.cache_hit ? "Loaded from SHA-256 cache ✓" : "Rendering graph nodes & safeguards…");
-    await new Promise((r) => setTimeout(r, data.cache_hit ? 40 : 120));
+    await new Promise((r) => setTimeout(r, data.cache_hit ? 60 : 120));
     setProgressRing(100, data.cache_hit ? "Instant cache hit · Teamwork Graph" : "Compiled into VerdictGraph Store");
-    await new Promise((r) => setTimeout(r, data.cache_hit ? 120 : 220));
-
-    setModalOpen(false);
-    closeDrawer();
+    await new Promise((r) => setTimeout(r, 380));
     renderUploadedPill();
     await refreshGraphData();
     uploadedHomeData = data;
     await restoreUploadedHomeGraph();
+    modal.classList.add("is-fading-out");
+    await new Promise((r) => setTimeout(r, 360));
+    modal.classList.remove("is-complete-green", "is-fading-out");
+    setModalOpen(false);
+    closeDrawer();
   } catch (err) {
     clearInterval(ticker);
-    modal.classList.remove("is-loading-screen");
+    modal.classList.remove("is-loading-screen", "is-complete-green", "is-fading-out");
     document.getElementById("modal-loading-view").classList.add("hidden");
     document.getElementById("modal-input-view").classList.remove("hidden");
     const errEl = document.getElementById("modal-err");
