@@ -2508,13 +2508,12 @@ async function runAskQuestion(overrideQuestion = null) {
     const ansMood = moodForVerdict(data.graph_result?.verdict, Boolean(data.cache_hit), Boolean(data.refused));
     setBotMood(ansMood === "neutral" ? "happy" : ansMood, 3400);
     const fixConds = appendBotAnswerTurn(data);
-    if (
-      /\b(make\s+(this|it)\s+permitted|allow\s+access|permit\s+(this|it)|fix\s+(this|it)|unblock|enable\s+all|satisfy\s+all)\b/i.test(question) &&
-      Array.isArray(fixConds) &&
-      fixConds.length > 0
-    ) {
+    const wantsAutoPermit = /\b(make\s+(this|it)\s+permitted|allow\s+access|permit\s+(this|it)|fix\s+(this|it)|unblock|enable\s+all|satisfy\s+all|what\s+if\s+.+\s+is\s+(satisfied|enabled|verified|on))\b/i.test(question);
+    if (wantsAutoPermit && Array.isArray(fixConds) && fixConds.length > 0) {
       const autoBtn = document.querySelector("#chat-messages .chat-msg:last-child .chat-sim-all-btn");
       animateCanvasFix(fixConds, autoBtn);
+    } else if (!data.refused && data.graph_result && (data.graph_result.active_clauses || []).length > 0) {
+      playCausalWireTrace(data.graph_result, data.cited_clauses || []);
     }
   } catch (err) {
     setBotMood("alert", 3000);
@@ -2555,6 +2554,152 @@ function extractFixConditionsFromTurn(data, res) {
   return out;
 }
 
+let _aiFadeTimer = null;
+
+function clearAiStage() {
+  if (_aiFadeTimer) {
+    clearTimeout(_aiFadeTimer);
+    _aiFadeTimer = null;
+  }
+  document.body.classList.remove("ai-spotlight-active");
+  document.querySelectorAll(".ai-spot-node").forEach((el) => el.classList.remove("ai-spot-node"));
+  document.querySelectorAll(".ai-spot-wire").forEach((el) => el.classList.remove("ai-spot-wire"));
+  const svg = document.getElementById("ai-arrow-stage");
+  if (svg) {
+    svg.querySelectorAll(".ai-swoosh-path, .ai-touch-ring").forEach((el) => el.remove());
+  }
+  const wiresSvg = document.getElementById("wires-svg");
+  if (wiresSvg) {
+    wiresSvg.querySelectorAll(".ai-wire-comet").forEach((el) => el.remove());
+  }
+  const badge = document.getElementById("ai-pilot-badge");
+  if (badge) {
+    badge.style.opacity = "0";
+  }
+}
+
+function scheduleAiFade(ms = 2500) {
+  if (_aiFadeTimer) clearTimeout(_aiFadeTimer);
+  _aiFadeTimer = setTimeout(() => {
+    clearAiStage();
+  }, ms);
+}
+
+function glowCard(nodeId, emerald = false) {
+  const card = document.querySelector(`.node-card[data-node-id="${CSS.escape(nodeId)}"]`);
+  if (!card) return null;
+  card.classList.add("ai-spot-node");
+  const cls = emerald ? "ai-card-glow-emerald" : "ai-card-glow";
+  card.classList.remove("ai-card-glow", "ai-card-glow-emerald");
+  void card.offsetWidth;
+  card.classList.add(cls);
+  setTimeout(() => card.classList.remove(cls), 460);
+  return card;
+}
+
+function pulseExistingWire(wireIdx, color = "#7c3aed") {
+  const wiresSvg = document.getElementById("wires-svg");
+  if (!wiresSvg) return;
+  const orig = wiresSvg.querySelector(`.wire-path[data-widx="${wireIdx}"]`);
+  if (!orig) return;
+  orig.classList.add("ai-spot-wire");
+  const pill = wiresSvg.querySelector(`.wire-pill[data-widx="${wireIdx}"]`);
+  if (pill) pill.classList.add("ai-spot-wire");
+
+  const comet = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  comet.setAttribute("class", "ai-wire-comet");
+  comet.setAttribute("d", orig.getAttribute("d") || "");
+  comet.setAttribute("stroke", color);
+  wiresSvg.appendChild(comet);
+
+  const len = comet.getTotalLength() || 120;
+  const dash = Math.min(72, Math.max(28, len * 0.32));
+  comet.style.strokeDasharray = `${dash} ${len}`;
+  comet.style.strokeDashoffset = `${len}`;
+  comet.getBoundingClientRect();
+  comet.style.transition = "stroke-dashoffset 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease";
+  comet.style.strokeDashoffset = `-${dash}`;
+  setTimeout(() => {
+    comet.style.opacity = "0";
+    setTimeout(() => comet.remove(), 300);
+  }, 520);
+}
+
+async function playCausalWireTrace(res, citedIds = []) {
+  if (!res) return;
+  clearAiStage();
+  selectedNodeId = null;
+  hoveredNodeId = null;
+  document.querySelectorAll(".node-card").forEach((c) => c.classList.remove("selected"));
+  updateWireHighlight();
+  document.body.classList.add("ai-spotlight-active");
+
+  const focusClauses = (citedIds && citedIds.length)
+    ? citedIds
+    : ((res.winning_clauses && res.winning_clauses.length) ? res.winning_clauses.map((c) => c.id) : (res.active_clauses || []).map((c) => c.id));
+
+  const activeSet = new Set([
+    "req-trigger",
+    "out-verdict",
+    ...focusClauses,
+  ]);
+  (res.override_chain || []).forEach((o) => {
+    activeSet.add(o.from);
+    activeSet.add(o.to);
+  });
+  (res.missing_conditions || []).slice(0, 3).forEach((c) => activeSet.add(`cond-${c}`));
+
+  activeSet.forEach((nid) => {
+    const card = document.querySelector(`.node-card[data-node-id="${CSS.escape(nid)}"]`);
+    if (card) card.classList.add("ai-spot-node");
+  });
+
+  // 1. Pulse ONLY the primary causal wires between spotlighted nodes (320ms per hop)
+  const orderedWires = graphWires
+    .map((w, idx) => ({ w, idx }))
+    .filter(({ w }) => w.kind !== "override" && w.isPrimary !== false && activeSet.has(w.fromNode) && activeSet.has(w.toNode));
+
+  const startWires = orderedWires.filter((x) => x.w.fromNode === "req-trigger");
+  const midWires = orderedWires.filter((x) => x.w.fromNode !== "req-trigger" && x.w.toNode !== "out-verdict");
+  const endWires = orderedWires.filter((x) => x.w.toNode === "out-verdict");
+
+  const hopGroups = [startWires, midWires, endWires].filter((g) => g.length > 0);
+  glowCard("req-trigger");
+  for (const grp of hopGroups) {
+    grp.forEach(({ w, idx }) => {
+      pulseExistingWire(idx, w.color || "#7c3aed");
+      glowCard(w.toNode, w.toNode === "out-verdict" && res.verdict === "ALLOWED");
+    });
+    await new Promise((r) => setTimeout(r, 320));
+  }
+
+  // 2. Reserve curved Bezier jump arcs strictly for Overrides / Conflicts (staggered cleanly)
+  const { svg } = getOrCreateAiArrowStage();
+  const overrides = Array.isArray(res.override_chain) ? res.override_chain : [];
+  for (const ov of overrides.slice(0, 2)) {
+    const fromCard = document.querySelector(`.node-card[data-node-id="${CSS.escape(ov.from)}"]`);
+    const toCard = document.querySelector(`.node-card[data-node-id="${CSS.escape(ov.to)}"]`);
+    if (fromCard && toCard) {
+      fromCard.classList.add("ai-spot-node");
+      toCard.classList.add("ai-spot-node");
+      const r1 = fromCard.getBoundingClientRect();
+      const r2 = toCard.getBoundingClientRect();
+      shootCurvedAiArrow(
+        svg,
+        r1.left + r1.width * 0.5,
+        r1.top + 14,
+        r2.left + r2.width * 0.5,
+        r2.top + 14,
+        { color: "#d97706", marker: "url(#ai-arrow-head-amber)", curveDir: -1 }
+      );
+      glowCard(ov.to);
+      await new Promise((r) => setTimeout(r, 220));
+    }
+  }
+
+  scheduleAiFade(2500);
+}
+
 function getOrCreateAiArrowStage() {
   let svg = document.getElementById("ai-arrow-stage");
   if (!svg) {
@@ -2565,6 +2710,9 @@ function getOrCreateAiArrowStage() {
       <defs>
         <marker id="ai-arrow-head-violet" viewBox="0 0 14 14" refX="11" refY="7" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M 2 2 L 12 7 L 2 12" fill="none" stroke="#7c3aed" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+        </marker>
+        <marker id="ai-arrow-head-amber" viewBox="0 0 14 14" refX="11" refY="7" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 2 2 L 12 7 L 2 12" fill="none" stroke="#d97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
         </marker>
         <marker id="ai-arrow-head-green" viewBox="0 0 14 14" refX="11" refY="7" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M 2 2 L 12 7 L 2 12" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
@@ -2618,13 +2766,13 @@ function shootCurvedAiArrow(svg, x1, y1, x2, y2, { color = "#7c3aed", marker = "
     ring.setAttribute("r", "4");
     ring.setAttribute("stroke", color);
     svg.appendChild(ring);
-    setTimeout(() => ring.remove(), 580);
+    setTimeout(() => ring.remove(), 540);
   }, 320);
 
   setTimeout(() => {
     path.style.opacity = "0";
     setTimeout(() => path.remove(), 340);
-  }, 950);
+  }, 2100);
 }
 
 async function animateCanvasFix(conds, triggerBtn = null) {
@@ -2638,8 +2786,15 @@ async function animateCanvasFix(conds, triggerBtn = null) {
   }
   if (triggerBtn) {
     triggerBtn.disabled = true;
-    triggerBtn.textContent = "⚡ Applying safeguards…";
+    triggerBtn.textContent = "✦ Verdict AI applying…";
   }
+
+  clearAiStage();
+  document.body.classList.add("ai-spotlight-active");
+  ["req-trigger", "out-verdict"].forEach((id) => {
+    const el = document.querySelector(`.node-card[data-node-id="${id}"]`);
+    if (el) el.classList.add("ai-spot-node");
+  });
 
   const { svg, badge } = getOrCreateAiArrowStage();
   const startRect = triggerBtn
@@ -2648,10 +2803,11 @@ async function animateCanvasFix(conds, triggerBtn = null) {
   let prevX = startRect.left + Math.min(40, startRect.width * 0.3);
   let prevY = startRect.top + startRect.height * 0.5;
 
-  badge.classList.remove("is-emerald");
-  badge.textContent = "⚡ Enabling safeguards…";
+  // Mini AI Cursor (Multiplayer vibe — glides smoothly without drawing arrows over existing wires)
+  badge.classList.remove("is-emerald", "is-clicking");
+  badge.textContent = "✦ Verdict AI";
   badge.style.opacity = "1";
-  badge.style.transform = `translate3d(${Math.round(prevX - 20)}px, ${Math.round(prevY - 32)}px, 0)`;
+  badge.style.transform = `translate3d(${Math.round(prevX)}px, ${Math.round(prevY)}px, 0)`;
 
   for (let i = 0; i < list.length; i++) {
     const c = list[i];
@@ -2659,6 +2815,7 @@ async function animateCanvasFix(conds, triggerBtn = null) {
       || document.querySelector(`.sw-pill[data-cond="${CSS.escape(c)}"]`)?.closest(".node-card");
     const swPill = condCard ? (condCard.querySelector(`.sw-pill[data-cond="${CSS.escape(c)}"]`) || condCard) : null;
 
+    if (condCard) condCard.classList.add("ai-spot-node");
     if (swPill) {
       const r = swPill.getBoundingClientRect();
       const tx = r.left + r.width * 0.5;
@@ -2668,54 +2825,86 @@ async function animateCanvasFix(conds, triggerBtn = null) {
         marker: "url(#ai-arrow-head-violet)",
         curveDir: i % 2 === 0 ? -1 : 1,
       });
-      badge.textContent = `⚡ ${c}`;
-      badge.style.transform = `translate3d(${Math.round(tx + 12)}px, ${Math.round(ty - 34)}px, 0)`;
-      await new Promise((res) => setTimeout(res, 360));
+      badge.textContent = `✦ Verdict AI · ${c}`;
+      badge.style.transform = `translate3d(${Math.round(tx + 10)}px, ${Math.round(ty - 32)}px, 0)`;
+      await new Promise((res) => setTimeout(res, 380));
 
-      if (condCard) {
-        condCard.classList.remove("ai-card-nudge", "cycle-pulse");
-        void condCard.offsetWidth;
-        condCard.classList.add("ai-card-nudge", "cycle-pulse");
-        setTimeout(() => condCard.classList.remove("ai-card-nudge", "cycle-pulse"), 900);
-      }
+      badge.classList.add("is-clicking");
+      setTimeout(() => badge.classList.remove("is-clicking"), 150);
+
+      if (condCard) glowCard(condCard.dataset.nodeId, true);
       prevX = tx;
       prevY = ty;
     }
 
     currentState.conditions.add(c);
     await evaluateCurrentState();
-    await new Promise((res) => setTimeout(res, 220));
+    // Re-apply spotlight after DOM re-render
+    document.body.classList.add("ai-spotlight-active");
+    ["req-trigger", "out-verdict"].forEach((id) => {
+      const el = document.querySelector(`.node-card[data-node-id="${id}"]`);
+      if (el) el.classList.add("ai-spot-node");
+    });
+    list.forEach((cc) => {
+      const el = document.querySelector(`.node-card[data-node-id="cond-${CSS.escape(cc)}"]`);
+      if (el) el.classList.add("ai-spot-node");
+    });
+    await new Promise((res) => setTimeout(res, 200));
   }
 
+  // Curved emerald arrow + real-wire pulse to VerdictGraph Output
   const verdictCard = document.querySelector('.node-card[data-node-id="out-verdict"]');
   if (verdictCard) {
     const vr = verdictCard.getBoundingClientRect();
     const vx = vr.left + vr.width * 0.45;
     const vy = vr.top + vr.height * 0.5;
     shootCurvedAiArrow(svg, prevX, prevY, vx, vy, {
-      color: "#059669",
-      marker: "url(#ai-arrow-head-green)",
+      color: currentState.lastRes?.verdict === "ALLOWED" ? "#059669" : "#7c3aed",
+      marker: currentState.lastRes?.verdict === "ALLOWED" ? "url(#ai-arrow-head-green)" : "url(#ai-arrow-head-violet)",
       curveDir: -1,
     });
     badge.classList.add("is-emerald");
-    badge.textContent = currentState.lastRes?.verdict === "ALLOWED" ? "✓ Permitted" : "✓ Updated";
-    badge.style.transform = `translate3d(${Math.round(vx + 10)}px, ${Math.round(vy - 36)}px, 0)`;
+    badge.textContent = currentState.lastRes?.verdict === "ALLOWED" ? "✦ Permitted" : "✦ Updated";
+    badge.style.transform = `translate3d(${Math.round(vx + 10)}px, ${Math.round(vy - 34)}px, 0)`;
     await new Promise((res) => setTimeout(res, 360));
-    verdictCard.classList.remove("ai-card-nudge");
-    void verdictCard.offsetWidth;
-    verdictCard.classList.add("ai-card-nudge");
-    setTimeout(() => verdictCard.classList.remove("ai-card-nudge"), 700);
   }
-
-  setTimeout(() => {
-    badge.style.opacity = "0";
-  }, 800);
+  graphWires.forEach((w, idx) => {
+    if (w.toNode === "out-verdict" || w.fromNode === "req-trigger") {
+      pulseExistingWire(idx, currentState.lastRes?.verdict === "ALLOWED" ? "#059669" : (w.color || "#7c3aed"));
+    }
+  });
+  glowCard("out-verdict", currentState.lastRes?.verdict === "ALLOWED");
 
   setBotMood("happy", 3400);
   if (triggerBtn) {
     triggerBtn.disabled = false;
     triggerBtn.textContent = currentState.lastRes?.verdict === "ALLOWED" ? "✓ Permitted on Canvas" : "✓ Simulated on Canvas";
   }
+
+  const finalRes = currentState.lastRes;
+  if (finalRes) {
+    const winIds = (finalRes.winning_clauses || []).map((w) => `[${w.id}]`).join(", ");
+    const enabledList = list.map((c) => `\`${c}\``).join(", ");
+    const explainText = finalRes.verdict === "ALLOWED"
+      ? `Enabled ${enabledList} on the live canvas to satisfy ${winIds || "the governing policy"}. All required safeguards are now active, so the verdict is **ALLOWED**.`
+      : `Enabled ${enabledList} on the live canvas. The verdict is currently **${finalRes.verdict}**${(finalRes.missing_conditions || []).length ? ` — still requires ${finalRes.missing_conditions.map((c) => `\`${c}\``).join(", ")}.` : ` (${finalRes.summary || "check governing clauses"}).`}`;
+    appendBotAnswerTurn({
+      answer: explainText,
+      resolution_steps: finalRes.verdict === "ALLOWED"
+        ? [`Verified: ${list.join(" + ")} satisfied on canvas.`]
+        : [`Remaining: ${(finalRes.missing_conditions || []).join(", ") || "manual review"}`],
+      cited_clauses: (finalRes.winning_clauses || []).map((w) => w.id),
+      proof_rules: (finalRes.winning_clauses || []).map((w) => ({
+        id: w.id,
+        effect: w.effect,
+        role: w.effect === "ALLOW" ? "Permitting Rule" : "Governing Rule",
+        source: w.file_name ? `${w.file_name}${w.line_ref ? ":" + w.line_ref : ""}` : "",
+        quote: w.text,
+      })),
+      graph_result: finalRes,
+    });
+  }
+  scheduleAiFade(2500);
 }
 
 function appendBotAnswerTurn(data) {
@@ -2790,27 +2979,43 @@ function appendBotAnswerTurn(data) {
           .join(" ")}</div>`
       : "";
 function formatAnswerWithCitationChips(rawText) {
-  const escaped = esc(rawText || "");
-  return escaped.replace(
+  let html = esc(rawText || "");
+  // Clean markdown bold (**text**) and inline code (`CODE`)
+  html = html.replace(/\*\*([^*]+)\*\*/g, (_, b) => `<strong>${b.trim()}</strong>`);
+  html = html.replace(/`([^`]+)`/g, (_, c) => `<code class="ans-code">${c.trim()}</code>`);
+  // Convert inline dash-lists (e.g. ": - ITEM1 - ITEM2") or newline bullets into clean <ul>
+  html = html.replace(/(?::\s*|\n\s*)-\s+([^\n]+)/g, (m, rest) => {
+    const items = rest.split(/\s+-\s+/).map((s) => s.trim()).filter(Boolean);
+    if (!items.length) return m;
+    return `<ul class="ans-list">${items.map((it) => `<li>${it}</li>`).join("")}</ul>`;
+  });
+  return html.replace(
     /\[?(\b(?:POL|PRIV|GDPR|FIN|PCI|SOC|HIPAA|SEC|MHS|ACB|CON|REG)-[A-Za-z0-9.-]*\d[A-Za-z0-9.-]*)\]?/g,
     (full, cid) => `<button type="button" class="cite-chip" data-cid="${cid}" title="Focus ${cid} on canvas">${cid}</button>`
   );
 }
 
-function focusCanvasNodeById(cid) {
+function focusCanvasNodeById(cid, sourceEl = null) {
   if (!cid) return;
   const node = graphNodes.find((n) => n.id === cid);
   if (!node) {
     openDrawer("inspect");
     return;
   }
+  clearAiStage();
+  document.body.classList.add("ai-spotlight-active");
   selectedNodeId = cid;
   updateWireHighlight();
   document.querySelectorAll(".node-card").forEach((c) => {
     c.classList.remove("selected", "cycle-pulse");
     if (c.dataset.nodeId === cid) {
-      c.classList.add("selected", "cycle-pulse");
-      setTimeout(() => c.classList.remove("cycle-pulse"), 1800);
+      c.classList.add("selected", "ai-spot-node");
+      glowCard(cid);
+    }
+  });
+  graphWires.forEach((w, idx) => {
+    if (w.fromNode === cid || w.toNode === cid) {
+      pulseExistingWire(idx, w.color || "#7c3aed");
     }
   });
   const vp = document.getElementById("canvas-viewport")?.getBoundingClientRect();
@@ -2821,6 +3026,26 @@ function focusCanvasNodeById(cid) {
     targetCam.y = vp.height * 0.45 - (node.y + 90) * targetScale;
     kickSmoothZoom();
   }
+  // Chat-to-Canvas Pointer: shoot a single curved Bezier pointer from the clicked chip / chat edge to the node
+  setTimeout(() => {
+    const cardEl = document.querySelector(`.node-card[data-node-id="${CSS.escape(cid)}"]`);
+    if (!cardEl) return;
+    const tr = cardEl.getBoundingClientRect();
+    const sr = sourceEl
+      ? sourceEl.getBoundingClientRect()
+      : (document.getElementById("ai-chat-panel")?.getBoundingClientRect() || { left: window.innerWidth - 360, top: tr.top, width: 20, height: 20 });
+    const { svg } = getOrCreateAiArrowStage();
+    shootCurvedAiArrow(
+      svg,
+      sr.left + Math.min(12, sr.width * 0.2),
+      sr.top + sr.height * 0.5,
+      tr.left + tr.width * 0.5,
+      tr.top + tr.height * 0.5,
+      { color: "#7c3aed", marker: "url(#ai-arrow-head-violet)", curveDir: -1 }
+    );
+    glowCard(cid);
+  }, 260);
+  scheduleAiFade(2500);
 }
 
   const proofCardsHtml =
@@ -2868,17 +3093,22 @@ function focusCanvasNodeById(cid) {
     : "";
   const minimalFixList = extractFixConditionsFromTurn(data, res);
   const canCopilotFix = !hasSimFix && minimalFixList.length > 0 && (!res || (res.active_clauses || []).length > 0 || Boolean(data.answer));
+  const hasReplayableGraph = !isRefused && res && (res.active_clauses || []).length > 0;
+  const replayBtnHtml = hasReplayableGraph
+    ? `<button class="chat-replay-btn" type="button" title="Replay causal wire trace & override jumps on canvas">▶ Graph</button>`
+    : "";
   const whatIfBtn = canCopilotFix
     ? `<div class="chat-copilot-bar">
         <button class="chat-sim-all-btn" type="button" data-conds="${esc(minimalFixList.join(","))}" title="Flip required safeguards ON in the live graph">
-          ⚡ Simulate Fix on Canvas (${esc(minimalFixList.slice(0, 3).join(" + "))})
+          ⚡ Simulate Fix
         </button>
-        <button class="chat-post-jira-btn" type="button" title="Post verified ADF verdict to Jira issue">
-          Post to Jira (ADF)
-        </button>
+        <div class="chat-copilot-right">
+          ${replayBtnHtml}
+          <button class="chat-post-jira-btn" type="button" title="Post verified ADF verdict to Jira issue">Jira</button>
+        </div>
       </div>`
-    : (!isRefused && res && (res.active_clauses || []).length > 0
-      ? `<div class="chat-copilot-bar"><button class="chat-post-jira-btn" type="button" title="Post verified ADF verdict to Jira issue">Post to Jira (ADF)</button></div>`
+    : (hasReplayableGraph
+      ? `<div class="chat-copilot-bar"><div class="chat-copilot-right">${replayBtnHtml}<button class="chat-post-jira-btn" type="button" title="Post verified ADF verdict to Jira issue">Jira</button></div></div>`
       : "");
   const traceToolsHtml = res && (res.active_clauses || []).length > 0
     ? `<details class="chat-trace-details">
@@ -3011,9 +3241,16 @@ function focusCanvasNodeById(cid) {
   botDiv.querySelectorAll(".cite-chip").forEach((chip) => {
     chip.addEventListener("click", (e) => {
       e.stopPropagation();
-      focusCanvasNodeById(chip.dataset.cid);
+      focusCanvasNodeById(chip.dataset.cid, chip);
     });
   });
+
+  const replayBtn = botDiv.querySelector(".chat-replay-btn");
+  if (replayBtn && res) {
+    replayBtn.addEventListener("click", () => {
+      playCausalWireTrace(res, data.cited_clauses || []);
+    });
+  }
 
   const simAllBtn = botDiv.querySelector(".chat-sim-all-btn");
   if (simAllBtn) {
@@ -4626,6 +4863,7 @@ function setupPanZoom() {
 
   vp.addEventListener("mousedown", (e) => {
     if (e.target.closest(UI_ISOLATION)) return;
+    clearAiStage();
     if (_zoomRaf) {
       cancelAnimationFrame(_zoomRaf);
       _zoomRaf = null;
@@ -4656,6 +4894,7 @@ function setupPanZoom() {
 
   vp.addEventListener("wheel", (e) => {
     if (e.target.closest(UI_ISOLATION)) return;
+    clearAiStage();
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.075 : 0.93;
     const rect = vp.getBoundingClientRect();
