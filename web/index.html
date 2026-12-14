@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VerdictGraph — Build with Context. Ship with Confidence.</title>
-  <link rel="stylesheet" href="./styles.css?v=2026x" />
+  <link rel="stylesheet" href="./styles.css?v=2026y" />
 </head>
 <body>
   <header class="topbar">
@@ -123,10 +123,6 @@
   <main class="shell-full">
     <section id="canvas-viewport" class="viewport">
       <div id="empty-canvas" class="empty-canvas">
-        <div id="canvas-drop-pill" class="release-drop-pill hidden" aria-hidden="true">
-          <span class="rdp-blob"></span>
-          <span class="rdp-text">Release to upload</span>
-        </div>
         <div class="empty-card">
           <button id="btn-hero-plus" class="hero-plus-btn hero-folder-btn" type="button" title="Open folder to upload PDF, image, or policy">
             <span class="vf-folder" aria-hidden="true">
@@ -433,29 +429,39 @@
       </div>
 
       <div id="modal-loading-view" class="up-loading hidden">
-        <div id="morph-stage" class="morph-upload-stage">
-          <div id="ring-pct" class="morph-pct">0%</div>
-          <div id="morph-pill" class="morph-pill">
-            <div id="morph-fill" class="morph-fill"></div>
-            <div id="morph-doc-chip" class="morph-doc-chip" aria-hidden="true">
-              <span class="mdc-lines"><i></i><i></i></span>
-              <span id="load-ext-badge" class="mdc-tag">PDF</span>
+        <div class="ingest-card">
+          <div class="ingest-top">
+            <div class="ingest-file-left">
+              <div id="load-ext-badge" class="ingest-ext">PDF</div>
+              <div class="ingest-meta">
+                <strong id="load-file-name">policy_pack.pdf</strong>
+                <span id="loading-label">Reading document clauses…</span>
+              </div>
             </div>
-            <div class="morph-pill-inner">
-              <svg class="morph-cloud-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 16V8m0 0-3 3m3-3 3 3"/>
-                <path d="M20 16.58A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 4 15.25"/>
-              </svg>
-              <span id="load-file-name" class="morph-filename">policy_pack.pdf</span>
-            </div>
-            <div class="morph-done-inner" aria-hidden="true">
-              <svg class="morph-check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="5 12.5 10 17.5 19 7"/>
-              </svg>
-              <span class="morph-done-text">Uploaded</span>
+            <div class="ingest-pct-wrap">
+              <span id="ring-pct" class="ingest-pct">0%</span>
+              <span id="done-circle" class="ingest-done hidden" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </span>
             </div>
           </div>
-          <div id="loading-label" class="morph-sub">Reading document clauses…</div>
+
+          <div id="load-eq-bars" class="ingest-eq" aria-hidden="true"></div>
+
+          <div class="ingest-stages">
+            <div id="stage-box-parse" class="ingest-stage-pill">
+              <span class="st-k">1 · Ingestion</span>
+              <strong id="orb-stage-parse">Scanning…</strong>
+            </div>
+            <div id="stage-box-vec" class="ingest-stage-pill">
+              <span class="st-k">2 · Embeddings</span>
+              <strong id="orb-stage-vec">Pending</strong>
+            </div>
+            <div id="stage-box-store" class="ingest-stage-pill">
+              <span class="st-k">3 · Forge Store</span>
+              <strong>Teamwork Graph</strong>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -489,7 +495,7 @@
     </div>
   </div>
 
-  <script src="./forge-bridge.js?v=2026x"></script>
-  <script src="./app.js?v=2026x"></script>
+  <script src="./forge-bridge.js?v=2026y"></script>
+  <script src="./app.js?v=2026y"></script>
 </body>
 </html>
