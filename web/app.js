@@ -2994,8 +2994,9 @@ async function prescanQueuedItem(item, index = 0) {
     item.pct = 100;
     item.clauseCount = data.clause_count || 0;
     item.cacheHit = Boolean(data.cache_hit);
-    const tag = data.cache_hit ? "SHA-256 Cache" : (data.engine || "offline");
-    item.sub = `${totalStr} of ${totalStr} · ${item.clauseCount} rule${item.clauseCount === 1 ? "" : "s"} (${tag})`;
+    item.sub = data.cache_hit
+      ? `${totalStr} of ${totalStr} · ${item.clauseCount} rule${item.clauseCount === 1 ? "" : "s"} (SHA-256 Cache)`
+      : `${totalStr} of ${totalStr} · Ready for LLM on Compile`;
     updateQueueRowInPlace(item);
   } catch (err) {
     item.status = "error";
