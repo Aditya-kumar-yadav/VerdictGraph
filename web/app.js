@@ -3569,14 +3569,17 @@ async function restoreUploadedHomeGraph() {
 }
 
 let botCacheBubbleTimer = null;
+let lastCacheReplay = null;
 async function runBotCacheCompile(doRequestFn, fileName = "policy_pack.pdf") {
   const dock = document.getElementById("edge-dock");
   const bubble = document.getElementById("bot-cache-bubble");
   const metaEl = document.getElementById("bot-cache-meta");
+  const rerunBtn = document.getElementById("btn-bot-rerun");
   if (botCacheBubbleTimer) {
     clearTimeout(botCacheBubbleTimer);
     botCacheBubbleTimer = null;
   }
+  lastCacheReplay = { fn: doRequestFn, fileName };
 
   setModalOpen(false);
   closeDrawer();
@@ -3587,10 +3590,11 @@ async function runBotCacheCompile(doRequestFn, fileName = "policy_pack.pdf") {
   }
   setBotMood("thinking");
   if (metaEl) metaEl.textContent = `SHA-256 Cache Hit · Skipping LLM (${fileName})`;
+  if (rerunBtn) rerunBtn.classList.add("hidden");
   if (bubble) bubble.classList.remove("hidden");
 
   try {
-    const data = await doRequestFn();
+    const data = await doRequestFn(false);
     renderUploadedPill();
     await refreshGraphData();
     uploadedHomeData = data;
@@ -3600,20 +3604,36 @@ async function runBotCacheCompile(doRequestFn, fileName = "policy_pack.pdf") {
       dock.classList.remove("is-cache-thinking");
       dock.classList.add("is-cache-done");
     }
-    setBotMood("sparkle", 3400);
+    setBotMood("sparkle", 4200);
     if (metaEl) {
       const rules = data?.clause_count ?? 0;
       metaEl.textContent = `SHA-256 Cache Hit · 0 LLM calls · ${rules} rule${rules === 1 ? "" : "s"} loaded`;
     }
-    botCacheBubbleTimer = setTimeout(() => {
-      document.body.classList.remove("is-bot-cache-center");
-      if (dock) dock.classList.remove("is-cache-done");
-      if (bubble) bubble.classList.add("hidden");
-    }, 2800);
+    if (rerunBtn) rerunBtn.classList.remove("hidden");
+    const scheduleHide = () => {
+      if (botCacheBubbleTimer) clearTimeout(botCacheBubbleTimer);
+      botCacheBubbleTimer = setTimeout(() => {
+        document.body.classList.remove("is-bot-cache-center");
+        if (dock) dock.classList.remove("is-cache-done");
+        if (bubble) bubble.classList.add("hidden");
+        if (rerunBtn) rerunBtn.classList.add("hidden");
+      }, 4800);
+    };
+    scheduleHide();
+    if (bubble && !bubble.dataset.hoverBound) {
+      bubble.dataset.hoverBound = "1";
+      bubble.addEventListener("mouseenter", () => {
+        if (botCacheBubbleTimer) { clearTimeout(botCacheBubbleTimer); botCacheBubbleTimer = null; }
+      });
+      bubble.addEventListener("mouseleave", () => {
+        if (!bubble.classList.contains("hidden")) scheduleHide();
+      });
+    }
   } catch (err) {
     document.body.classList.remove("is-bot-cache-center");
     if (dock) dock.classList.remove("is-cache-thinking", "is-cache-done");
     if (bubble) bubble.classList.add("hidden");
+    if (rerunBtn) rerunBtn.classList.add("hidden");
     setModalOpen(true, "file");
     const errEl = document.getElementById("modal-err");
     if (errEl) {
@@ -3699,11 +3719,15 @@ async function handleModalSubmit() {
     const allCached = readyItems.every((i) => i.cacheHit === true);
     const runner = allCached ? runBotCacheCompile : runUploadWithProgress;
 
-    await runner(async () => {
+    await runner(async (bypassCache = false) => {
       const form = new FormData();
       files.forEach((f) => form.append("files", f));
       form.append("include_samples", "true");
-      const resp = await apiFetch("/api/upload-file", { method: "POST", body: form });
+      const resp = await apiFetch("/api/upload-file", {
+        method: "POST",
+        headers: bypassCache ? { "X-Bypass-Cache": "1" } : {},
+        body: form,
+      });
       const data = await readJsonSafe(resp);
       if (!resp.ok) throw new Error(data.detail || "Batch LLM compilation failed");
       if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
@@ -3734,11 +3758,18 @@ async function handleModalSubmit() {
     window._vgSeenPastes = window._vgSeenPastes || new Set();
     const pasteCached = window._vgSeenPastes.has(content.trim());
     const pasteRunner = pasteCached ? runBotCacheCompile : runUploadWithProgress;
-    await pasteRunner(async () => {
+    await pasteRunner(async (bypassCache = false) => {
       const resp = await apiFetch("/api/import-policy", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename, content }),
+        headers: {
+          "Content-Type": "application/json",
+          ...(bypassCache ? { "X-Bypass-Cache": "1" } : {}),
+        },
+        body: JSON.stringify({
+          filename,
+          content,
+          force_recompute: bypassCache,
+        }),
       });
       const data = await readJsonSafe(resp);
       if (!resp.ok) throw new Error(data.detail || "Compilation failed");
@@ -4671,13 +4702,35 @@ async function exportAuditReport() {
 
   document.getElementById("btn-reset-samples").addEventListener("click", async () => {
     await apiFetch("/api/reset-store", { method: "POST" });
+    if (window._vgSeenPastes) window._vgSeenPastes.clear();
     if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
     uploadedAsset = null;
     uploadedHomeData = null;
+    lastCacheReplay = null;
     renderUploadedPill();
     await refreshGraphData();
     clearCanvas();
   });
+
+  const rerunBtn = document.getElementById("btn-bot-rerun");
+  if (rerunBtn) {
+    rerunBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (botCacheBubbleTimer) {
+        clearTimeout(botCacheBubbleTimer);
+        botCacheBubbleTimer = null;
+      }
+      document.body.classList.remove("is-bot-cache-center");
+      const dock = document.getElementById("edge-dock");
+      const bubble = document.getElementById("bot-cache-bubble");
+      if (dock) dock.classList.remove("is-cache-thinking", "is-cache-done");
+      if (bubble) bubble.classList.add("hidden");
+      rerunBtn.classList.add("hidden");
+      if (lastCacheReplay && typeof lastCacheReplay.fn === "function") {
+        await runUploadWithProgress(() => lastCacheReplay.fn(true), lastCacheReplay.fileName);
+      }
+    });
+  }
 
   const postJiraBtn = document.getElementById("btn-post-jira");
   if (postJiraBtn) {
