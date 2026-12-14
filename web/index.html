@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VerdictGraph — Build with Context. Ship with Confidence.</title>
-  <link rel="stylesheet" href="./styles.css?v=2026bj" />
+  <link rel="stylesheet" href="./styles.css?v=2026ch" />
 </head>
 <body>
   <header class="topbar">
@@ -156,11 +156,20 @@
       <div id="floating-verdict" class="float-verdict hidden"></div>
 
       <div class="float-controls">
-        <button id="btn-float-add" class="fc-add" type="button" title="Upload PDF, image, or policy">+ Add</button>
-        <button id="btn-clear-canvas" title="Return to Start (+) view">Clear</button>
-        <button id="btn-zoom-out" title="Zoom out">−</button>
-        <button id="btn-fit" title="Fit graph">Fit</button>
-        <button id="btn-zoom-in" title="Zoom in">+</button>
+        <span class="fc-handle" aria-hidden="true" title="Canvas controls">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2" fill="currentColor"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2" fill="currentColor"/></svg>
+        </span>
+        <div class="fc-panel">
+          <div class="fc-row">
+            <button id="btn-zoom-out" title="Zoom out">−</button>
+            <button id="btn-fit" title="Fit graph">Fit</button>
+            <button id="btn-zoom-in" title="Zoom in">+</button>
+          </div>
+          <div class="fc-row">
+            <button id="btn-float-add" class="fc-add" type="button" title="Upload PDF, image, or policy">+ Add</button>
+            <button id="btn-clear-canvas" title="Return to Start (+) view">Clear</button>
+          </div>
+        </div>
       </div>
 
       <!-- BOTTOM-RIGHT FLOATING CHATBOT LAUNCHER -->
@@ -175,14 +184,6 @@
         </div>
         <button id="dock-chat" class="dock-node" type="button" title="Open VerdictGraph Solver">
           <span class="solver-orb solver-orb-dock" aria-hidden="true">
-            <svg class="ai-antennas" viewBox="0 0 40 12" fill="none" aria-hidden="true">
-              <path class="ai-v-arm" d="M 10 11 L 10 3" />
-              <path class="ai-v-arm" d="M 30 11 L 30 3" />
-              <circle cx="10" cy="3" r="1.35" fill="#0f172a" />
-              <circle cx="30" cy="3" r="1.35" fill="#0f172a" />
-              <path class="ai-current-base" d="M 11.5 3 L 15 1.5 L 18 4.5 L 22 1.2 L 25 4.3 L 28.5 3" />
-              <path class="ai-current-pulse" d="M 11.5 3 L 15 1.5 L 18 4.5 L 22 1.2 L 25 4.3 L 28.5 3" />
-            </svg>
             <i class="ai-eye"></i><i class="ai-eye"></i>
             <span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           </span>
@@ -363,6 +364,35 @@
     </div>
   </div>
 
+  <!-- PURE FOLDER CHANGE-FILE OVERLAY (NO TEXT, CLICK TO PICK OR DRAG & DROP) -->
+  <div id="quick-folder-modal" class="modal quick-folder-modal hidden" role="dialog" aria-modal="true" aria-label="Choose or drop files">
+    <div class="quick-folder-stage">
+      <button id="btn-quick-folder" class="quick-folder-btn" type="button" title="Click to browse folder or drop files here">
+        <span class="vf-folder vf-folder-hero" aria-hidden="true">
+          <span class="vf-folder-back"></span>
+          <span class="vf-file vf-sheet-4">
+            <span class="vf-sheet-lines"><i></i><i></i><i></i></span>
+          </span>
+          <span class="vf-file vf-sheet-5">
+            <span class="vf-sheet-lines"><i></i><i></i><i></i></span>
+          </span>
+          <span class="vf-file vf-sheet-1">
+            <span class="vf-sheet-lines"><i></i><i></i><i></i><i></i></span>
+          </span>
+          <span class="vf-file vf-sheet-2">
+            <span class="vf-sheet-lines"><i></i><i></i><i></i><i></i></span>
+          </span>
+          <span class="vf-file vf-sheet-3">
+            <span class="vf-sheet-lines"><i></i><i></i><i></i></span>
+          </span>
+          <span class="vf-folder-front"></span>
+          <span class="qf-mini-bot" aria-hidden="true"><i></i><i></i></span>
+        </span>
+      </button>
+      <span class="quick-folder-hint">or drag and drop anywhere</span>
+    </div>
+  </div>
+
   <!-- UNIFIED MULTI-FILE UPLOAD / PASTE MODAL -->
   <div id="upload-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="up-shell">
@@ -519,7 +549,7 @@
     </div>
   </div>
 
-  <script src="./forge-bridge.js?v=2026bj"></script>
-  <script src="./app.js?v=2026bj"></script>
+  <script src="./forge-bridge.js?v=2026ch"></script>
+  <script src="./app.js?v=2026ch"></script>
 </body>
 </html>
