@@ -5173,12 +5173,19 @@ input::placeholder, textarea::placeholder { color: #94a3b8 !important; }
   height: 30px !important;
 }
 
-.hold-btn, .hold-base-txt {
+.hold-btn {
   background: #fef2f2 !important;
   color: #b91c1c !important;
   border-color: #fecaca !important;
 }
-.hold-btn-danger .hold-fill-txt { color: #ffffff !important; }
+.hold-base-txt {
+  background: transparent !important;
+  color: #b91c1c !important;
+}
+.hold-btn-danger .hold-fill-txt {
+  background: transparent !important;
+  color: #ffffff !important;
+}
 
 
 /* ==========================================================================
