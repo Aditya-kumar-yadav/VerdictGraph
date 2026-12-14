@@ -595,6 +595,10 @@ body.is-empty-canvas .float-legend {
   flex-direction: column;
   gap: 2px;
   margin-top: 2px;
+  max-height: min(320px, calc(100vh - 190px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
 }
 .doc-row-item {
   width: 100%;
@@ -5264,6 +5268,13 @@ input::placeholder, textarea::placeholder { color: #94a3b8 !important; }
 }
 .doc-dd-foot {
   border-top: 1px solid #e2e8f0 !important;
+}
+.doc-dd-foot.doc-dd-actions-top {
+  margin-top: 6px;
+  padding-top: 0;
+  padding-bottom: 6px;
+  border-top: none !important;
+  border-bottom: 1px solid #e2e8f0 !important;
 }
 .dd-foot-btn {
   color: #334155 !important;
