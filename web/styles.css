@@ -4972,9 +4972,14 @@ input::placeholder, textarea::placeholder { color: #94a3b8 !important; }
 
 /* Modals, Center Inspector Workspace & Upload/Ingest Cards */
 .modal {
-  background: rgba(248, 250, 252, 0.78) !important;
-  backdrop-filter: blur(6px) !important;
+  background: rgba(248, 250, 252, 0.9) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
+body.modal-open .wire-signal-dot { display: none !important; }
+body.modal-open .ai-current-pulse,
+body.modal-open .vf-folder,
+body.modal-open .ai-face-eyes svg { animation-play-state: paused !important; }
 .modal.is-loading-screen {
   background-color: #ffffff !important;
   background-image: radial-gradient(#e2e8f0 1.25px, transparent 1.25px) !important;
@@ -4982,11 +4987,29 @@ input::placeholder, textarea::placeholder { color: #94a3b8 !important; }
 }
 .modal.is-loading-screen::before, .modal.is-loading-screen::after { display: none !important; }
 
-.center-panel, .cp-main, .up-card, .ingest-card, .cp-card, .ev-card, .doc-rule-card, .clash-btn-card, .prev-body, .prev-pdf {
+.center-panel, .up-card, .ingest-card, .prev-body, .prev-pdf {
   background: #ffffff !important;
   color: #0f172a !important;
   border: 1px solid #e2e8f0 !important;
-  box-shadow: 0 16px 48px rgba(15, 23, 42, 0.08) !important;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08) !important;
+}
+.center-panel {
+  contain: layout style paint;
+  transform: translateZ(0);
+  will-change: transform, opacity;
+}
+.cp-main, .cp-card, .ev-card, .doc-rule-card, .clash-btn-card {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+}
+.cp-body, .cp-rail {
+  contain: content;
+  overscroll-behavior: contain;
+}
+.ev-card, .doc-rule-card, .clash-btn-card {
+  contain: layout style;
 }
 .cp-rail {
   background: #f8fafc !important;
