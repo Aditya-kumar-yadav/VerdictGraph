@@ -22,6 +22,7 @@ import {
   normalizeUploadedClaim,
   passesOcrQualityGate,
   resolveDisplaySourceName,
+  verifyLlmClausesAgainstSource,
 } from '../forge_src/core/document_parser.mjs';
 import {
   SEED_CLAIMS,
@@ -297,18 +298,33 @@ async function extractPdfTextWithLayout(buffer, { allowOcr = true, filename = 'd
     }
 
     const combined = pages.join('\n\n');
-    const out = { text: combined, pageCount: pages.length, ocrUsed, engine: ocrUsed ? 'windows-pdf-ocr' : 'pdfjs-layout', cached: false };
+    const readableChars = combined.replace(/\s+/g, '').length;
+    const totalPages = pages.length || maxPages || 0;
+    const charsPerPage = totalPages > 0 ? Math.round(readableChars / totalPages) : 0;
+    const isScannedPdf = totalPages > 0 && charsPerPage < 30;
+    const out = {
+      text: combined,
+      pageCount: pages.length,
+      totalPages,
+      charsPerPage,
+      isScannedPdf,
+      ocrUsed,
+      engine: ocrUsed ? 'windows-pdf-ocr' : isScannedPdf ? 'scanned_pdf' : 'pdfjs-layout',
+      cached: false,
+    };
     if (cacheKey && combined) state.pdfCache.set(cacheKey, out);
     return out;
   } catch {
-    return { text: '', pageCount: 0, ocrUsed: false, engine: 'pdfjs-layout', cached: false };
+    return { text: '', pageCount: 0, totalPages: 0, charsPerPage: 0, isScannedPdf: false, ocrUsed: false, engine: 'pdfjs-layout', cached: false };
   }
 }
 
 async function processUploadedPayload(filename, buffer, textOverride, byoKey, bypassCache = false) {
   const sha = computeSha256(buffer && buffer.length ? buffer : textOverride || filename);
-  if (!bypassCache && state.uploadCache.has(sha)) {
-    const cached = state.uploadCache.get(sha);
+  const llmMode = (canTryEnvLlm(byoKey) && resolveProviderFromKey(byoKey, process.env)) ? 'llm' : 'offline';
+  const uploadCacheKey = `${sha}:${llmMode}`;
+  if (!bypassCache && state.uploadCache.has(uploadCacheKey)) {
+    const cached = state.uploadCache.get(uploadCacheKey);
     return { ...cached, cache_hit: true };
   }
 
@@ -389,7 +405,15 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey, by
         mimeType: 'text/plain',
         byoKey,
       });
-      const llmExtracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
+      let llmExtracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
+      if (llmExtracted.clauses.length > 0 && text.trim()) {
+        const audited = verifyLlmClausesAgainstSource(llmExtracted.clauses, text);
+        const validIds = new Set(audited.clauses.map((c) => c.id));
+        llmExtracted = {
+          clauses: audited.clauses,
+          edges: llmExtracted.edges.filter((e) => validIds.has(e.from) && validIds.has(e.to)),
+        };
+      }
       if (llmExtracted.clauses.length > 0 && (extracted.clauses.length === 0 || llmExtracted.clauses.length >= extracted.clauses.length)) {
         extracted = llmExtracted;
       }
@@ -463,7 +487,7 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey, by
     },
   };
 
-  state.uploadCache.set(sha, result);
+  state.uploadCache.set(uploadCacheKey, result);
   return result;
 }
 
@@ -806,8 +830,10 @@ const server = http.createServer(async (req, res) => {
         const files = parseMultipartFiles(raw, ct);
         const f = files[0] || { filename: 'document.pdf', buffer: raw };
         const sha = computeSha256(f.buffer);
-        if (state.uploadCache.has(sha)) {
-          const cached = state.uploadCache.get(sha);
+        const llmMode = (canTryEnvLlm(byoKey) && resolveProviderFromKey(byoKey, process.env)) ? 'llm' : 'offline';
+        const uploadCacheKey = `${sha}:${llmMode}`;
+        if (state.uploadCache.has(uploadCacheKey)) {
+          const cached = state.uploadCache.get(uploadCacheKey);
           return sendJson(res, 200, {
             ok: true,
             filename: f.filename,
@@ -818,6 +844,7 @@ const server = http.createServer(async (req, res) => {
         }
         let text = '';
         let engine = 'zero-llm-prescan';
+        let scannedPdf = false;
         const lowerPrescan = f.filename.toLowerCase();
         const isPdfPrescan = lowerPrescan.endsWith('.pdf');
         const isImgPrescan = /\.(png|jpe?g|webp)$/i.test(lowerPrescan);
@@ -826,16 +853,17 @@ const server = http.createServer(async (req, res) => {
           const pdfRes = await extractPdfTextWithLayout(f.buffer, { allowOcr: false, filename: f.filename, sha });
           text = pdfRes.text;
           engine = pdfRes.engine;
+          scannedPdf = Boolean(pdfRes.isScannedPdf);
         } else if (isImgPrescan) {
           text = await extractImageOcrText(f.buffer, sha, f.filename);
           engine = process.platform === 'win32' ? 'windows-ocr' : 'tesseract-ocr';
         } else {
           text = f.buffer.toString('utf8');
         }
-        const preview = passesOcrQualityGate(text)
+        const preview = (!scannedPdf && passesOcrQualityGate(text))
           ? extractClausesDeterministic({ filename: f.filename, text })
           : { clauses: [] };
-        if (preview.clauses.length === 0) {
+        if (scannedPdf || preview.clauses.length === 0) {
           const hasVision = Boolean(resolveProviderFromKey(byoKey, process.env));
           if ((isImgPrescan || isPdfPrescan) && hasVision) {
             return sendJson(res, 200, {
@@ -843,12 +871,15 @@ const server = http.createServer(async (req, res) => {
               filename: f.filename,
               clause_count: 1,
               cache_hit: false,
-              engine: 'llm-on-compile',
+              scanned_pdf: scannedPdf,
+              engine: scannedPdf ? 'scanned_pdf · llm-on-compile' : 'llm-on-compile',
             });
           }
           return sendJson(res, 422, {
             ok: false,
-            detail: `No readable rules found in '${f.filename}' (OCR quality gate rejected noisy text). Add a Gemini Vision key in Key or upload a clean digital PDF.`,
+            detail: scannedPdf
+              ? `Scanned image-only PDF '${f.filename}' (<30 chars/page). Add a Gemini Vision key in Key to extract via Vision LLM.`
+              : `No readable rules found in '${f.filename}' (OCR quality gate rejected noisy text). Add a Gemini Vision key in Key or upload a clean digital PDF.`,
           });
         }
         return sendJson(res, 200, {
