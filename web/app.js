@@ -929,7 +929,7 @@ function buildScenarioFlowGraph(res, cmp) {
       compact: true,
       cardTone: isCausalCond ? "tone-cause" : isExceptionResolve ? "tone-allow" : "",
       x: condX + condCol * 360,
-      y: 110 + condRow * 106,
+      y: 110 + condRow * 144,
       headerIcon: NODE_ICONS.condition,
       headerTitle: cond,
       badge: isMissingCause ? "MISSING" : isTriggerCause ? "TRIGGER" : isExceptionResolve ? "LIFTED" : "",
@@ -1019,7 +1019,7 @@ function buildScenarioFlowGraph(res, cmp) {
   activeClauses.forEach((c) => (c.controls || []).forEach((ctrl) => ctrlSet.add(ctrl)));
   const relevantCtrls = Array.from(ctrlSet).slice(0, 3);
   const col0CondCount = Math.min(5, relevantConds.length);
-  const ctrlBaseY = 110 + col0CondCount * 106 + (col0CondCount > 0 ? 18 : 0);
+  const ctrlBaseY = 110 + col0CondCount * 144 + (col0CondCount > 0 ? 34 : 0);
   relevantCtrls.forEach((ctrl, cIdx) => {
     const ctrlNodeId = `ctrl-node-${ctrl}`;
     nodes.push({
@@ -1028,7 +1028,7 @@ function buildScenarioFlowGraph(res, cmp) {
       compact: true,
       floatTag: cIdx === 0 ? "Controls" : "",
       x: condX,
-      y: ctrlBaseY + cIdx * 92 + 12,
+      y: ctrlBaseY + cIdx * 108 + 16,
       headerIcon: NODE_ICONS.clause,
       headerTitle: ctrl,
       badge: "CTRL",
@@ -1135,10 +1135,18 @@ function wireClassFor(w) {
 
 function updateWireHighlight() {
   const focusId = hoveredNodeId || selectedNodeId;
+  const connectedIds = new Set();
+  if (focusId) connectedIds.add(focusId);
+
   document.querySelectorAll("#wires-svg .wire-path").forEach((path) => {
     const idx = Number(path.dataset.widx);
     const w = graphWires[idx];
-    if (w) path.setAttribute("class", wireClassFor(w));
+    if (!w) return;
+    path.setAttribute("class", wireClassFor(w));
+    if (focusId && (w.fromNode === focusId || w.toNode === focusId)) {
+      connectedIds.add(w.fromNode);
+      connectedIds.add(w.toNode);
+    }
   });
   document.querySelectorAll("#wires-svg .wire-pill").forEach((pill) => {
     const idx = Number(pill.dataset.widx);
@@ -1149,6 +1157,18 @@ function updateWireHighlight() {
       pill.setAttribute("class", `wire-pill ${lit ? "is-lit" : "is-dim"}`);
     } else {
       pill.setAttribute("class", `wire-pill ${w.isPrimary === false ? "is-dim" : ""}`);
+    }
+  });
+  document.querySelectorAll("#nodes-layer .node-card[data-node-id]").forEach((card) => {
+    const nid = card.dataset.nodeId;
+    if (!focusId) {
+      card.classList.remove("node-dim", "node-lit");
+    } else if (connectedIds.has(nid)) {
+      card.classList.remove("node-dim");
+      if (nid !== focusId) card.classList.add("node-lit");
+    } else {
+      card.classList.remove("node-lit");
+      card.classList.add("node-dim");
     }
   });
 }
@@ -1367,7 +1387,88 @@ function renderNodesAndWires() {
     layer.appendChild(card);
   });
 
+  resolveColumnOverlaps();
   drawWires();
+}
+
+function resolveColumnOverlaps() {
+  const layer = document.getElementById("nodes-layer");
+  if (!layer || graphNodes.length === 0) return;
+
+  const cardMap = new Map();
+  layer.querySelectorAll(".node-card[data-node-id]").forEach((el) => {
+    cardMap.set(el.dataset.nodeId, el);
+  });
+
+  // Group nodes into vertical columns by X coordinate (ELK layered spacing)
+  const columns = [];
+  graphNodes.forEach((n) => {
+    if (manualNodePos.has(n.id)) return;
+    let col = columns.find((c) => Math.abs(c.x - n.x) < 42);
+    if (!col) {
+      col = { x: n.x, items: [] };
+      columns.push(col);
+    }
+    col.items.push(n);
+  });
+
+  columns.forEach((col) => {
+    if (col.items.length < 2) return;
+    col.items.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < col.items.length; i += 1) {
+      const prev = col.items[i - 1];
+      const curr = col.items[i];
+      const prevEl = cardMap.get(prev.id);
+      const prevH = prevEl ? prevEl.offsetHeight : (prev.compact ? 124 : 230);
+      const minGap = curr.floatTag ? 44 : 26;
+      const minY = prev.y + prevH + minGap;
+      if (curr.y < minY) {
+        curr.y = minY;
+        const currEl = cardMap.get(curr.id);
+        if (currEl) currEl.style.top = `${curr.y}px`;
+      }
+    }
+  });
+}
+
+function smoothOrthoPath(pts, radius = 10) {
+  if (!pts || pts.length < 2) return "";
+  const clean = [pts[0]];
+  for (let i = 1; i < pts.length; i += 1) {
+    const prev = clean[clean.length - 1];
+    const curr = pts[i];
+    if (Math.hypot(curr[0] - prev[0], curr[1] - prev[1]) > 0.8) clean.push(curr);
+  }
+  if (clean.length < 2) return "";
+  if (clean.length === 2) {
+    return `M ${clean[0][0]} ${clean[0][1]} L ${clean[1][0]} ${clean[1][1]}`;
+  }
+
+  let d = `M ${clean[0][0]} ${clean[0][1]}`;
+  for (let i = 1; i < clean.length - 1; i += 1) {
+    const p0 = clean[i - 1];
+    const p1 = clean[i];
+    const p2 = clean[i + 1];
+    const dx1 = p1[0] - p0[0];
+    const dy1 = p1[1] - p0[1];
+    const dx2 = p2[0] - p1[0];
+    const dy2 = p2[1] - p1[1];
+    const len1 = Math.hypot(dx1, dy1);
+    const len2 = Math.hypot(dx2, dy2);
+    const r = Math.min(radius, len1 * 0.45, len2 * 0.45);
+    if (r < 1.2) {
+      d += ` L ${p1[0]} ${p1[1]}`;
+      continue;
+    }
+    const ax = p1[0] - (dx1 / len1) * r;
+    const ay = p1[1] - (dy1 / len1) * r;
+    const bx = p1[0] + (dx2 / len2) * r;
+    const by = p1[1] + (dy2 / len2) * r;
+    d += ` L ${ax} ${ay} Q ${p1[0]} ${p1[1]} ${bx} ${by}`;
+  }
+  const last = clean[clean.length - 1];
+  d += ` L ${last[0]} ${last[1]}`;
+  return d;
 }
 
 function buildRoutedWirePath(p1, p2, w, cardBoxes, laneState) {
@@ -1375,18 +1476,29 @@ function buildRoutedWirePath(p1, p2, w, cardBoxes, laneState) {
   if (sameNodeSide) {
     const lane = laneState.side++;
     const goLeft = String(w.to || "").startsWith("in-");
-    const swing = (goLeft ? -1 : 1) * (46 + lane * 12);
-    return `M ${p1.x} ${p1.y} C ${p1.x + swing} ${p1.y}, ${p2.x + swing} ${p2.y}, ${p2.x} ${p2.y}`;
+    const gutterX = p1.x + (goLeft ? -1 : 1) * (34 + lane * 12);
+    return smoothOrthoPath([
+      [p1.x, p1.y],
+      [gutterX, p1.y],
+      [gutterX, p2.y],
+      [p2.x, p2.y],
+    ], 10);
   }
 
   if (p2.x <= p1.x + 16) {
     const lane = laneState.side++;
-    const dirY = p2.y >= p1.y ? 1 : -1;
-    const midY = (p1.y + p2.y) / 2;
     const padX = 28 + lane * 10;
     const rightTurnX = p1.x + padX;
     const leftTurnX = p2.x - padX;
-    return `M ${p1.x} ${p1.y} C ${rightTurnX} ${p1.y}, ${rightTurnX} ${p1.y + dirY * 22}, ${rightTurnX} ${midY} L ${leftTurnX} ${midY} C ${leftTurnX} ${p2.y - dirY * 22}, ${leftTurnX} ${p2.y}, ${p2.x} ${p2.y}`;
+    const midY = (p1.y + p2.y) / 2;
+    return smoothOrthoPath([
+      [p1.x, p1.y],
+      [rightTurnX, p1.y],
+      [rightTurnX, midY],
+      [leftTurnX, midY],
+      [leftTurnX, p2.y],
+      [p2.x, p2.y],
+    ], 10);
   }
 
   const spanMinX = p1.x + 14;
@@ -1399,8 +1511,17 @@ function buildRoutedWirePath(p1, p2, w, cardBoxes, laneState) {
   const hitsCard = xBlockers.some((c) => c.bottom > segMinY && c.top < segMaxY);
 
   if (!hitsCard) {
-    const dx = Math.max(55, Math.abs(p2.x - p1.x) * 0.45);
-    return `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
+    const busSlot = ((laneState.bus++) % 5) - 2;
+    const midX = Math.max(
+      p1.x + 18,
+      Math.min(p2.x - 18, (p1.x + p2.x) * 0.5 + busSlot * 10)
+    );
+    return smoothOrthoPath([
+      [p1.x, p1.y],
+      [midX, p1.y],
+      [midX, p2.y],
+      [p2.x, p2.y],
+    ], 10);
   }
 
   const stackTop = Math.min(...xBlockers.map((c) => c.top));
@@ -1408,27 +1529,30 @@ function buildRoutedWirePath(p1, p2, w, cardBoxes, laneState) {
   const blockLeft = Math.min(...xBlockers.map((c) => c.left));
   const blockRight = Math.max(...xBlockers.map((c) => c.right));
 
-  const aboveY = stackTop - 26 - laneState.top * 12;
-  const belowY = stackBottom + 26 + laneState.bot * 12;
+  const aboveY = stackTop - 28 - laneState.top * 14;
+  const belowY = stackBottom + 28 + laneState.bot * 14;
   const aboveCost = Math.abs(p1.y - aboveY) + Math.abs(p2.y - aboveY);
   const belowCost = Math.abs(p1.y - belowY) + Math.abs(p2.y - belowY);
   const useAbove = aboveCost <= belowCost;
   const routeY = useAbove ? aboveY : belowY;
-  if (useAbove) laneState.top += 1;
-  else laneState.bot += 1;
+  const laneIdx = useAbove ? laneState.top++ : laneState.bot++;
 
-  let enterX = Math.max(p1.x + 28, blockLeft - 20);
-  let exitX = Math.min(p2.x - 28, blockRight + 20);
+  let enterX = Math.max(p1.x + 22, blockLeft - 20 - laneIdx * 8);
+  let exitX = Math.min(p2.x - 22, blockRight + 20 + laneIdx * 8);
   if (exitX < enterX) {
     const mid = (enterX + exitX) / 2;
     enterX = mid;
     exitX = mid;
   }
 
-  const c1dx = Math.max(24, (enterX - p1.x) * 0.55);
-  const c2dx = Math.max(24, (p2.x - exitX) * 0.55);
-  const bridge = exitX > enterX + 2 ? ` L ${exitX} ${routeY}` : "";
-  return `M ${p1.x} ${p1.y} C ${p1.x + c1dx} ${p1.y}, ${enterX - c1dx} ${routeY}, ${enterX} ${routeY}${bridge} C ${exitX + c2dx} ${routeY}, ${p2.x - c2dx} ${p2.y}, ${p2.x} ${p2.y}`;
+  return smoothOrthoPath([
+    [p1.x, p1.y],
+    [enterX, p1.y],
+    [enterX, routeY],
+    [exitX, routeY],
+    [exitX, p2.y],
+    [p2.x, p2.y],
+  ], 10);
 }
 
 function drawWires() {
@@ -1465,7 +1589,7 @@ function drawWires() {
     });
   });
 
-  const laneState = { top: 0, bot: 0, side: 0 };
+  const laneState = { top: 0, bot: 0, side: 0, bus: 0 };
   const frag = document.createDocumentFragment();
   graphWires.forEach((w, idx) => {
     const p1 = portCache.get(w.from);
@@ -1532,9 +1656,14 @@ function fitGraph(animate = false) {
   const usableH = Math.max(240, vp.height - topReserve - 36);
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const domCards = new Map();
+  document.querySelectorAll("#nodes-layer .node-card[data-node-id]").forEach((el) => {
+    domCards.set(el.dataset.nodeId, el);
+  });
   graphNodes.forEach((n) => {
-    const nw = n.verdictCard ? 280 : n.compact ? 304 : 250;
-    const nh = n.compact ? 105 : 222;
+    const el = domCards.get(n.id);
+    const nw = el && el.offsetWidth ? el.offsetWidth : (n.verdictCard ? 280 : n.compact ? 304 : 250);
+    const nh = el && el.offsetHeight ? el.offsetHeight : (n.compact ? 124 : 230);
     minX = Math.min(minX, n.x);
     minY = Math.min(minY, n.y - (n.floatTag ? 28 : 0));
     maxX = Math.max(maxX, n.x + nw);
@@ -3248,7 +3377,7 @@ function renderUploadedDocGraph(data) {
       compact: true,
       cardTone: "tone-cause",
       x: 780,
-      y: 110 + cIdx * 114,
+      y: 110 + cIdx * 144,
       headerIcon: NODE_ICONS.condition,
       headerTitle: cond,
       badge: "",
