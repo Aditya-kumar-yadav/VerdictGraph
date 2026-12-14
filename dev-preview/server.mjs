@@ -377,12 +377,11 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey, by
       err.statusCode = 422;
       throw err;
     }
-    // PDF / Markdown / JSON / TXT: run full deterministic parser first (L1-Ln preserved)
+    // PDF / Markdown / JSON / TXT: run deterministic parser first, then enrich/extract via LLM on Compile when key is active
     if (text.trim()) {
       extracted = extractClausesDeterministic({ filename, text });
     }
-    // Only call LLM fallback on clean prose when deterministic extraction found 0 clauses
-    if (extracted.clauses.length === 0 && text.trim() && passesOcrQualityGate(text) && canTryEnvLlm(byoKey)) {
+    if (text.trim() && passesOcrQualityGate(text) && canTryEnvLlm(byoKey) && resolveProviderFromKey(byoKey, process.env)) {
       llmOut = await runLlmWithFastEnvCircuit({
         filename,
         textFallback: text,
@@ -390,7 +389,10 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey, by
         mimeType: 'text/plain',
         byoKey,
       });
-      extracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
+      const llmExtracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
+      if (llmExtracted.clauses.length > 0 && (extracted.clauses.length === 0 || llmExtracted.clauses.length >= extracted.clauses.length)) {
+        extracted = llmExtracted;
+      }
       if (llmOut?.provider && extracted.clauses.length > 0) provider = llmOut.provider;
     }
   }
@@ -815,12 +817,16 @@ const server = http.createServer(async (req, res) => {
           });
         }
         let text = '';
-        let engine = 'deterministic';
-        if (f.filename.toLowerCase().endsWith('.pdf')) {
-          const pdfRes = await extractPdfTextWithLayout(f.buffer, { allowOcr: true, filename: f.filename, sha });
+        let engine = 'zero-llm-prescan';
+        const lowerPrescan = f.filename.toLowerCase();
+        const isPdfPrescan = lowerPrescan.endsWith('.pdf');
+        const isImgPrescan = /\.(png|jpe?g|webp)$/i.test(lowerPrescan);
+        if (isPdfPrescan) {
+          // Strict zero-LLM pre-scan: read digital PDF layout without calling any LLM
+          const pdfRes = await extractPdfTextWithLayout(f.buffer, { allowOcr: false, filename: f.filename, sha });
           text = pdfRes.text;
           engine = pdfRes.engine;
-        } else if (/\.(png|jpe?g|webp)$/i.test(f.filename)) {
+        } else if (isImgPrescan) {
           text = await extractImageOcrText(f.buffer, sha, f.filename);
           engine = process.platform === 'win32' ? 'windows-ocr' : 'tesseract-ocr';
         } else {
@@ -830,15 +836,14 @@ const server = http.createServer(async (req, res) => {
           ? extractClausesDeterministic({ filename: f.filename, text })
           : { clauses: [] };
         if (preview.clauses.length === 0) {
-          const isImg = /\.(png|jpe?g|webp)$/i.test(f.filename);
           const hasVision = Boolean(resolveProviderFromKey(byoKey, process.env));
-          if (isImg && hasVision) {
+          if ((isImgPrescan || isPdfPrescan) && hasVision) {
             return sendJson(res, 200, {
               ok: true,
               filename: f.filename,
               clause_count: 1,
               cache_hit: false,
-              engine: 'gemini-vision-ready',
+              engine: 'llm-on-compile',
             });
           }
           return sendJson(res, 422, {
@@ -851,7 +856,7 @@ const server = http.createServer(async (req, res) => {
           filename: f.filename,
           clause_count: preview.clauses.length,
           cache_hit: false,
-          engine,
+          engine: `${engine} · llm-on-compile`,
         });
       }
 
