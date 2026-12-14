@@ -3762,7 +3762,9 @@ async function runBotCacheCompile(doRequestFn, fileName = "policy_pack.pdf") {
 
 async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") {
   const modal = document.getElementById("upload-modal");
+  modal.classList.remove("hidden", "is-complete-green", "is-fading-out");
   modal.classList.add("is-loading-screen");
+  document.body.classList.add("modal-open");
   document.getElementById("modal-input-view").classList.add("hidden");
   document.getElementById("modal-loading-view").classList.remove("hidden");
 
