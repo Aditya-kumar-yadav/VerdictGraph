@@ -21,6 +21,12 @@ const OVERRIDE_ITEM_RE = /^([A-Za-z0-9_.-]+)(?:\s*\((.+)\))?$/;
 const INLINE_OVERRIDE_RE = /\b(?:overrides?|supersedes?|notwithstanding(?:\s+anything\s+in)?|except\s+as\s+(?:provided|set\s+forth)\s+in)\b[:\s]+(?:clause\s+|section\s+)?([^\n;]+)/gi;
 const REVERSE_OVERRIDE_RE = /\bsubject\s+to\b[:\s]+(?:clause\s+|section\s+)?([^\n;]+)/gi;
 const CLAUSE_ID_TOKEN_RE = /^(?:[A-Z]{2,10}-[A-Za-z0-9.-]+|\d+(?:\.\d+)+)$/i;
+const EXPLICIT_HEADER_ID_RE = /(?:^|\b)(?:Section\s+\d+(?:\.\d+)?[:.\s-]+)?(?:Clause|Rule|Policy|Article)\s+([A-Z]{2,10}-[A-Za-z0-9.-]*\d[A-Za-z0-9.-]*)|\b([A-Z]{2,10}-(?:Art\d+(?:\.\d+)?|\d+(?:\.\d+)+|[A-Z]{2,6}-\d+(?:\.\d+)?))\b/i;
+
+function extractExplicitClauseId(text = '') {
+  const m = EXPLICIT_HEADER_ID_RE.exec(String(text || ''));
+  return m ? (m[1] || m[2] || '').replace(/[.,;:]+$/, '') : '';
+}
 const FRAMEWORK_CONTROL_RE = /\b(?:HIPAA-[A-Za-z0-9.-]+|GDPR-Art\d+(?:\.\d+)?|SOC2-[A-Za-z0-9.-]+|PCI-DSS(?:-[A-Za-z0-9.-]+)?|ISO-?\d{4,5}(?:-[A-Za-z0-9.-]+)?)\b/gi;
 
 function extractFrameworkControls(text = '', reqs = [], whens = [], unlesses = []) {
@@ -760,14 +766,18 @@ export function parseFreeformDocument({
       const headingMatch = CLAUSE_HEADING_RE.exec(firstLine);
       const inlineBr = INLINE_BRACKET_ID_RE.exec(firstLine);
       const inlineExp = INLINE_EXPLICIT_ID_RE.exec(firstLine);
+      const deepExplicitId = extractExplicitClauseId(firstLine) || extractExplicitClauseId(bodyText.slice(0, 140));
       if (headingMatch) {
-        cid = (headingMatch[1] || headingMatch[3] || headingMatch[5] || `${deriveClausePrefix(stem, secName, bodyText)}-${idx}`).trim();
+        cid = (headingMatch[1] || headingMatch[3] || headingMatch[5] || deepExplicitId || `${deriveClausePrefix(stem, secName, bodyText)}-${idx}`).trim();
         heading = (headingMatch[2] || headingMatch[4] || headingMatch[6] || cid).trim();
       } else if (inlineBr) {
         cid = inlineBr[1];
         heading = firstLine.slice(0, 64).replace(/^#+\s*/, '').trim() || cid;
       } else if (inlineExp) {
         cid = inlineExp[1];
+        heading = firstLine.slice(0, 64).replace(/^#+\s*/, '').trim() || cid;
+      } else if (deepExplicitId) {
+        cid = deepExplicitId;
         heading = firstLine.slice(0, 64).replace(/^#+\s*/, '').trim() || cid;
       } else {
         cid = `${deriveClausePrefix(stem, secName, bodyText)}-${idx}`;
@@ -1101,9 +1111,13 @@ export function clausesFromLlmExtraction(filename, extracted, textHint = '') {
 
   if (Array.isArray(extracted.clauses) && extracted.clauses.length > 0) {
     extracted.clauses.forEach((item, idx) => {
-      const id = String(item.id || `VIS-${idx + 1}`);
       const quote = String(item.verbatimQuote || item.verbatim_quote || item.summary || item.title || '').trim();
       if (!quote) return;
+      const rawId = String(item.id || '').trim();
+      const inferredExplicit = extractExplicitClauseId(`${item.title || ''} ${quote}`);
+      const id = (!rawId || /^(?:CLAUSE|VIS|RULE)-\d+$/i.test(rawId)) && inferredExplicit
+        ? inferredExplicit
+        : (rawId || inferredExplicit || `VIS-${idx + 1}`);
       const effRaw = String(item.effect || 'REQUIRE').toUpperCase();
       const effect = effRaw === 'ALLOW' || effRaw === 'DENY' ? effRaw : 'REQUIRE';
       const reqs = Array.isArray(item.requires) ? item.requires.filter(Boolean).map(String) : [];
