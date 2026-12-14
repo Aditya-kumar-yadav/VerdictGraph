@@ -1164,6 +1164,21 @@ function buildScenarioFlowGraph(res, cmp) {
       });
     });
 
+  // Always show a visible flow wire even when 0 clauses matched (NO_MATCH)
+  if (wires.length === 0) {
+    wires.push({
+      from: "trig-out-action",
+      to: "in-verdict",
+      fromNode: "req-trigger",
+      toNode: "out-verdict",
+      isPrimary: true,
+      label: "NO_MATCH",
+      color: WIRE_COLORS.VERDICT_CONFLICT,
+      kind: "override",
+      reason: "Select a matching Actor & Action to evaluate policy clauses",
+    });
+  }
+
   return { nodes, wires };
 }
 
@@ -2205,6 +2220,15 @@ function moodForVerdict(verdict, cacheHit = false, refused = false) {
 }
 
 async function evaluateCurrentState() {
+  const facets = (fullGraph && fullGraph.facets) || {};
+  const specificActors = (facets.actors || []).filter((a) => a && a !== "Unspecified");
+  const specificActions = (facets.actions || []).filter((a) => a && a !== "Unspecified");
+  if ((!currentState.actor || currentState.actor === "Unspecified") && specificActors.length > 0) {
+    currentState.actor = specificActors[0];
+  }
+  if ((!currentState.action || currentState.action === "Unspecified") && specificActions.length > 0) {
+    currentState.action = specificActions[0];
+  }
   const resp = await apiFetch("/api/evaluate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -2470,9 +2494,15 @@ async function runAskQuestion(overrideQuestion = null) {
     if (chatHistory.length > 6) chatHistory = chatHistory.slice(-6);
 
     if (data.inferred_scenario) {
-      currentState.actor = data.inferred_scenario.actor;
-      currentState.action = data.inferred_scenario.action;
-      currentState.conditions = new Set(data.inferred_scenario.conditions || []);
+      if (data.inferred_scenario.actor && data.inferred_scenario.actor !== "Unspecified") {
+        currentState.actor = data.inferred_scenario.actor;
+      }
+      if (data.inferred_scenario.action && data.inferred_scenario.action !== "Unspecified") {
+        currentState.action = data.inferred_scenario.action;
+      }
+      if (Array.isArray(data.inferred_scenario.conditions)) {
+        currentState.conditions = new Set(data.inferred_scenario.conditions);
+      }
     }
     if (data.graph_result) updateSidePanels(data.graph_result);
     const ansMood = moodForVerdict(data.graph_result?.verdict, Boolean(data.cache_hit), Boolean(data.refused));
