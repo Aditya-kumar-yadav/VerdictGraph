@@ -3621,6 +3621,7 @@ async function runBotCacheCompile(doRequestFn, fileName = "policy_pack.pdf") {
   const bubble = document.getElementById("bot-cache-bubble");
   const metaEl = document.getElementById("bot-cache-meta");
   const rerunBtn = document.getElementById("btn-bot-rerun");
+  const keepBtn = document.getElementById("btn-bot-keep");
   if (botCacheBubbleTimer) {
     clearTimeout(botCacheBubbleTimer);
     botCacheBubbleTimer = null;
@@ -3635,8 +3636,9 @@ async function runBotCacheCompile(doRequestFn, fileName = "policy_pack.pdf") {
     dock.classList.add("is-cache-thinking");
   }
   setBotMood("thinking");
-  if (metaEl) metaEl.textContent = `SHA-256 Cache Hit · Skipping LLM (${fileName})`;
+  if (metaEl) metaEl.textContent = `Same info detected (${fileName}) — loading cached structure…`;
   if (rerunBtn) rerunBtn.classList.add("hidden");
+  if (keepBtn) keepBtn.classList.add("hidden");
   if (bubble) bubble.classList.remove("hidden");
 
   try {
@@ -3650,21 +3652,32 @@ async function runBotCacheCompile(doRequestFn, fileName = "policy_pack.pdf") {
       dock.classList.remove("is-cache-thinking");
       dock.classList.add("is-cache-done");
     }
-    setBotMood("sparkle", 4200);
+    setBotMood("sparkle", 6000);
     if (metaEl) {
       const rules = data?.clause_count ?? 0;
-      metaEl.textContent = `SHA-256 Cache Hit · 0 LLM calls · ${rules} rule${rules === 1 ? "" : "s"} loaded`;
+      metaEl.textContent = `The background already shows this exact structure (${rules} rule${rules === 1 ? "" : "s"} · 0 LLM calls). Run a new compile if you want fresh extraction.`;
     }
     if (rerunBtn) rerunBtn.classList.remove("hidden");
+    if (keepBtn) keepBtn.classList.remove("hidden");
+    const hideBubble = () => {
+      document.body.classList.remove("is-bot-cache-center");
+      if (dock) dock.classList.remove("is-cache-done");
+      if (bubble) bubble.classList.add("hidden");
+      if (rerunBtn) rerunBtn.classList.add("hidden");
+      if (keepBtn) keepBtn.classList.add("hidden");
+    };
     const scheduleHide = () => {
       if (botCacheBubbleTimer) clearTimeout(botCacheBubbleTimer);
-      botCacheBubbleTimer = setTimeout(() => {
-        document.body.classList.remove("is-bot-cache-center");
-        if (dock) dock.classList.remove("is-cache-done");
-        if (bubble) bubble.classList.add("hidden");
-        if (rerunBtn) rerunBtn.classList.add("hidden");
-      }, 4800);
+      botCacheBubbleTimer = setTimeout(hideBubble, 6500);
     };
+    if (keepBtn && !keepBtn.dataset.bound) {
+      keepBtn.dataset.bound = "1";
+      keepBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (botCacheBubbleTimer) { clearTimeout(botCacheBubbleTimer); botCacheBubbleTimer = null; }
+        hideBubble();
+      });
+    }
     scheduleHide();
     if (bubble && !bubble.dataset.hoverBound) {
       bubble.dataset.hoverBound = "1";
