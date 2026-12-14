@@ -561,8 +561,33 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
   }
 
   const matchingBase = clauses
-    .filter((c) => matchesScope(c, claim.actor, claim.action))
-    .sort((a, b) => ((b.priority ?? 50) - (a.priority ?? 50)) || a.id.localeCompare(b.id));
+    .filter((c) => matchesScope(c, claim.actor, claim.action));
+
+  // Include multi-hop OVERRIDES clauses whose target already governs this (actor, action)
+  const matchingIds = new Set(matchingBase.map((c) => c.id));
+  const GENERIC_OVERRIDE_ACTORS = new Set(['Unspecified', 'Organization', 'All Staff', 'Any', '']);
+  const GENERIC_OVERRIDE_ACTIONS = new Set(['Unspecified', 'ComplyWithPolicy', 'GENERAL_ACTION', '']);
+  let added = true;
+  while (added) {
+    added = false;
+    for (const e of edges) {
+      if (e.type !== 'OVERRIDES') continue;
+      if (matchingIds.has(e.to) && !matchingIds.has(e.from)) {
+        const overClause = clauseMap.get(e.from);
+        if (
+          overClause &&
+          (matchesScope(overClause, claim.actor, claim.action) ||
+            GENERIC_OVERRIDE_ACTORS.has(overClause.actor || '') ||
+            GENERIC_OVERRIDE_ACTIONS.has(overClause.action || ''))
+        ) {
+          matchingIds.add(overClause.id);
+          matchingBase.push(overClause);
+          added = true;
+        }
+      }
+    }
+  }
+  matchingBase.sort((a, b) => ((b.priority ?? 50) - (a.priority ?? 50)) || a.id.localeCompare(b.id));
 
   if (matchingBase.length === 0) {
     return {
