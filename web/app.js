@@ -44,17 +44,47 @@ function syncByoKeyUi() {
 const TEAMWORK_OWNERS = {
   RegionIsEU: "Sora Takahashi (Legal)",
   DPAExecuted: "Sora Takahashi (Legal)",
+  DpaExecuted: "Sora Takahashi (Legal)",
   DPA_EXECUTED: "Sora Takahashi (Legal)",
+  LegalHoldActive: "Sora Takahashi (Legal Hold)",
+  LEGAL_HOLD_ACTIVE: "Sora Takahashi (Legal Hold)",
   ManagerApproval: "Marcus Vance (FinOps)",
   MANAGER_APPROVAL: "Marcus Vance (FinOps)",
+  EmergencyIncidentDeclared: "Marcus Vance (Incident Cmd)",
+  EMERGENCY_INCIDENT_DECLARED: "Marcus Vance (Incident Cmd)",
   AnonymizedDataOnly: "Dr. Arjun Mehta (Privacy)",
+  PhiRedacted: "Dr. Arjun Mehta (Privacy)",
   PHI_REDACTED: "Dr. Arjun Mehta (Privacy)",
   ZeroRetentionGateway: "Elena Rostova (Security)",
+  CisoSignoff: "Elena Rostova (Security)",
   CISO_SIGNOFF: "Elena Rostova (Security)",
-  HSM_TOKENIZED: "Marcus Vance (FinOps)",
+  WrittenCISOApproval: "Elena Rostova (Security)",
+  HsmTokenized: "Marcus Vance (Platform Sec)",
+  HSM_TOKENIZED: "Marcus Vance (Platform Sec)",
+  MfaVerified: "Elena Rostova (IAM Security)",
+  MFA_VERIFIED: "Elena Rostova (IAM Security)",
   SOC2TypeIIValid: "Elena Rostova (Security)",
+  InvoiceVerified: "Priya Nair (Claims Ops)",
   INVOICE_VERIFIED: "Priya Nair (Claims Ops)",
 };
+
+function resolveTeamworkOwner(cond) {
+  if (!cond) return "";
+  const direct = TEAMWORK_OWNERS[cond] || fullGraph?.owners?.[cond];
+  if (typeof direct === "string") return direct;
+  if (direct && typeof direct === "object" && direct.ownerName) return direct.ownerName;
+  const normKey = String(cond).replace(/[_\s-]+/g, "").toUpperCase();
+  const sources = [fullGraph?.owners || {}, TEAMWORK_OWNERS];
+  for (const src of sources) {
+    for (const [k, v] of Object.entries(src)) {
+      if (k.replace(/[_\s-]+/g, "").toUpperCase() === normKey) {
+        if (typeof v === "string") return v;
+        if (v && typeof v === "object" && v.ownerName) return v.ownerName;
+      }
+    }
+  }
+  return "";
+}
 
 function isInsideForgeIframe() {
   try {
@@ -951,8 +981,8 @@ function buildScenarioFlowGraph(res, cmp) {
           outPort: `cout-${cond}`,
           portColor: isCausalCond ? "p-amber" : isExceptionResolve || isOn ? "p-green" : "p-blue",
         },
-        ...(TEAMWORK_OWNERS[cond]
-          ? [{ key: "Owner", value: TEAMWORK_OWNERS[cond], valClass: "v-muted" }]
+        ...(resolveTeamworkOwner(cond)
+          ? [{ key: "Owner", value: resolveTeamworkOwner(cond), valClass: "v-muted" }]
           : []),
       ],
     });
@@ -3378,7 +3408,7 @@ function renderUploadedDocGraph(data) {
   const verdictX = condList.length > 0 ? 1164 : 810;
   condList.forEach((cond, cIdx) => {
     const condNodeId = `cond-up-${cond}`;
-    const ownerInfo = (fullGraph?.owners || TEAMWORK_OWNERS || {})[cond] || {};
+    const resolvedOwner = resolveTeamworkOwner(cond);
     nodes.push({
       id: condNodeId,
       kind: "condition",
@@ -3401,7 +3431,7 @@ function renderUploadedDocGraph(data) {
           outPort: `out-cond-${cond}`,
           portColor: "p-amber",
         },
-        ...(ownerInfo.ownerName ? [{ key: "Owner", value: ownerInfo.ownerName, valClass: "v-muted" }] : []),
+        ...(resolvedOwner ? [{ key: "Owner", value: resolvedOwner, valClass: "v-muted" }] : []),
       ],
     });
     shown.forEach((c) => {
