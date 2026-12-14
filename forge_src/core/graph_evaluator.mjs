@@ -563,10 +563,15 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
   const matchingBase = clauses
     .filter((c) => matchesScope(c, claim.actor, claim.action));
 
-  // Include multi-hop OVERRIDES clauses whose target already governs this (actor, action)
+  // Include full multi-hop OVERRIDES chain connected to matching clauses for the active actor
   const matchingIds = new Set(matchingBase.map((c) => c.id));
   const GENERIC_OVERRIDE_ACTORS = new Set(['Unspecified', 'Organization', 'All Staff', 'Any', '']);
   const GENERIC_OVERRIDE_ACTIONS = new Set(['Unspecified', 'ComplyWithPolicy', 'GENERAL_ACTION', '']);
+  const actorMatchesOrGeneric = (c) =>
+    !c.actor ||
+    GENERIC_OVERRIDE_ACTORS.has(c.actor) ||
+    (c.actors ?? [c.actor]).includes(claim.actor) ||
+    (c.actors ?? []).some((a) => GENERIC_OVERRIDE_ACTORS.has(a));
   let added = true;
   while (added) {
     added = false;
@@ -574,14 +579,16 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
       if (e.type !== 'OVERRIDES') continue;
       if (matchingIds.has(e.to) && !matchingIds.has(e.from)) {
         const overClause = clauseMap.get(e.from);
-        if (
-          overClause &&
-          (matchesScope(overClause, claim.actor, claim.action) ||
-            GENERIC_OVERRIDE_ACTORS.has(overClause.actor || '') ||
-            GENERIC_OVERRIDE_ACTIONS.has(overClause.action || ''))
-        ) {
+        if (overClause && (actorMatchesOrGeneric(overClause) || GENERIC_OVERRIDE_ACTIONS.has(overClause.action || ''))) {
           matchingIds.add(overClause.id);
           matchingBase.push(overClause);
+          added = true;
+        }
+      } else if (matchingIds.has(e.from) && !matchingIds.has(e.to)) {
+        const baseClause = clauseMap.get(e.to);
+        if (baseClause && actorMatchesOrGeneric(baseClause)) {
+          matchingIds.add(baseClause.id);
+          matchingBase.push(baseClause);
           added = true;
         }
       }
