@@ -1364,13 +1364,21 @@ function renderNodesAndWires() {
       });
     });
 
-    // Bind inline condition toggles right inside Condition cards
+    // Bind inline condition toggles right inside Condition cards (instant optimistic UI + real-time eval)
     card.querySelectorAll(".sw-pill").forEach((sw) => {
       sw.addEventListener("mousedown", (e) => e.stopPropagation());
       sw.addEventListener("click", (e) => {
-        const cond = e.target.dataset.cond;
-        if (currentState.conditions.has(cond)) currentState.conditions.delete(cond);
-        else currentState.conditions.add(cond);
+        const pill = e.currentTarget;
+        const cond = pill.dataset.cond;
+        const turnOn = !currentState.conditions.has(cond);
+        if (turnOn) currentState.conditions.add(cond);
+        else currentState.conditions.delete(cond);
+        pill.classList.toggle("on", turnOn);
+        const rowVal = pill.closest(".nc-row")?.querySelector(".nc-v");
+        if (rowVal) {
+          rowVal.textContent = turnOn ? "Active" : "Missing";
+          rowVal.className = `nc-v ${turnOn ? "v-green" : "v-red"}`;
+        }
         evaluateCurrentState();
       });
     });
@@ -1751,8 +1759,20 @@ function fitGraph(animate = false) {
 function clearCanvas() {
   graphNodes = [];
   graphWires = [];
+  selectedNodeId = null;
+  hoveredNodeId = null;
   manualNodePos.clear();
   lastScenarioLayoutKey = "";
+  if (typeof clearAiStage === "function") clearAiStage();
+  if (uploadedAsset && uploadedAsset.objectUrl) {
+    try { URL.revokeObjectURL(uploadedAsset.objectUrl); } catch {}
+  }
+  uploadedAsset = null;
+  uploadedHomeData = null;
+  pendingFiles = [];
+  if (typeof renderUploadedPill === "function") renderUploadedPill();
+  const fc = document.querySelector(".float-controls");
+  if (fc) fc.classList.remove("is-open");
   const lanes = document.getElementById("lanes-layer");
   if (lanes) lanes.innerHTML = "";
   document.getElementById("nodes-layer").innerHTML = "";
@@ -2174,8 +2194,9 @@ const BOT_EYE_SVGS = {
   cute: `<svg viewBox="0 0 36 18" fill="none"><path d="M5.5 11.5Q10.5 6 15.5 11.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/><path d="M20.5 11.5Q25.5 6 30.5 11.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/><circle cx="5.5" cy="14" r="2.2" fill="#fb7185" opacity="0.72"/><circle cx="30.5" cy="14" r="2.2" fill="#fb7185" opacity="0.72"/></svg>`,
   sparkle: `<svg viewBox="0 0 36 18" fill="none"><path d="M10 2L11.7 7.3L17 9L11.7 10.7L10 16L8.3 10.7L3 9L8.3 7.3Z" fill="#e0f2fe"/><path d="M26 2L27.7 7.3L33 9L27.7 10.7L26 16L24.3 10.7L19 9L24.3 7.3Z" fill="#e0f2fe"/></svg>`,
   thinking: `<svg viewBox="0 0 36 18" fill="none"><rect x="6" y="9" width="8.5" height="3" rx="1.5" fill="#ffffff"/><rect x="20.5" y="9" width="8.5" height="3" rx="1.5" fill="#ffffff"/><path d="M28.5 3.6C28.5 2.4 29.5 1.6 30.8 1.6C32.1 1.6 33 2.3 33 3.4C33 4.3 32.1 4.8 31.2 5.3V6.3" stroke="#93c5fd" stroke-width="1.6" stroke-linecap="round"/><circle cx="31.2" cy="8.1" r="0.9" fill="#93c5fd"/></svg>`,
-  alert: `<svg viewBox="0 0 36 18" fill="none"><path d="M6 5.5L14.5 9.5C14.2 12.2 12 14 9.5 14C6.8 14 5.2 11.6 6 5.5Z" fill="#fecaca"/><path d="M30 5.5L21.5 9.5C21.8 12.2 24 14 26.5 14C29.2 14 30.8 11.6 30 5.5Z" fill="#fecaca"/></svg>`,
-  conflict: `<svg viewBox="0 0 36 18" fill="none"><path d="M6 5.5L13.5 9L6 12.5" stroke="#fde68a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M30 5.5L22.5 9L30 12.5" stroke="#fde68a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  sad: `<svg viewBox="0 0 36 18" fill="none"><path d="M5.5 8.2L14 5.2" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round"/><circle cx="10.5" cy="12" r="2.3" fill="#ffffff"/><path d="M30.5 8.2L22 5.2" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round"/><circle cx="25.5" cy="12" r="2.3" fill="#ffffff"/></svg>`,
+  alert: `<svg viewBox="0 0 36 18" fill="none"><path d="M5.5 8.2L14 5.2" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round"/><circle cx="10.5" cy="12" r="2.3" fill="#ffffff"/><path d="M30.5 8.2L22 5.2" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round"/><circle cx="25.5" cy="12" r="2.3" fill="#ffffff"/></svg>`,
+  conflict: `<svg viewBox="0 0 36 18" fill="none"><path d="M5.5 8.2L14 5.2" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round"/><circle cx="10.5" cy="12" r="2.3" fill="#ffffff"/><path d="M30.5 8.2L22 5.2" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round"/><circle cx="25.5" cy="12" r="2.3" fill="#ffffff"/></svg>`,
 };
 
 let currentBotBaseMood = "neutral";
@@ -2196,6 +2217,9 @@ function renderOrbMood(orb, mood) {
     else orb.appendChild(eyesWrap);
   }
   eyesWrap.innerHTML = BOT_EYE_SVGS[safeMood];
+  if (safeMood === "happy" || safeMood === "cute" || safeMood === "sparkle") {
+    eyesWrap.style.transform = "translate3d(0, 0, 0)";
+  }
 }
 
 function setBotMood(mood, revertMs = 0) {
@@ -2213,11 +2237,38 @@ function setBotMood(mood, revertMs = 0) {
 
 function moodForVerdict(verdict, cacheHit = false, refused = false) {
   if (cacheHit) return "sparkle";
-  if (refused || verdict === "DENIED") return "alert";
-  if (verdict === "AMBIGUOUS_CONFLICT") return "conflict";
+  if (refused || verdict === "DENIED" || verdict === "AMBIGUOUS_CONFLICT") return "sad";
   if (verdict === "ALLOWED") return "happy";
   return "neutral";
 }
+
+// Smoothly track the mouse arrow with the robot's eyes
+let _eyeTrackRaf = 0;
+let _lastPointer = { x: 0, y: 0 };
+window.addEventListener("pointermove", (e) => {
+  _lastPointer.x = e.clientX;
+  _lastPointer.y = e.clientY;
+  if (_eyeTrackRaf) return;
+  _eyeTrackRaf = requestAnimationFrame(() => {
+    _eyeTrackRaf = 0;
+    document.querySelectorAll(".solver-orb:not(.solver-orb-sm) .ai-face-eyes").forEach((eyes) => {
+      const orb = eyes.closest(".solver-orb");
+      if (!orb) return;
+      const mood = orb.getAttribute("data-mood") || "neutral";
+      if (mood === "happy" || mood === "cute" || mood === "sparkle") {
+        eyes.style.transform = "translate3d(0, 0, 0)";
+        return;
+      }
+      const r = orb.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return;
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const dx = Math.max(-3.8, Math.min(3.8, (_lastPointer.x - cx) / 48));
+      const dy = Math.max(-2.4, Math.min(2.4, (_lastPointer.y - cy) / 48));
+      eyes.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
+    });
+  });
+}, { passive: true });
 
 async function evaluateCurrentState() {
   const facets = (fullGraph && fullGraph.facets) || {};
@@ -2370,7 +2421,10 @@ function toggleChatPanel(forceState = null) {
   if (graphNodes.length > 0) fitGraph(true);
   if (chatPanelOpen) {
     const inlineIn = document.getElementById("chat-inline-input");
-    if (inlineIn) setTimeout(() => inlineIn.focus(), 220);
+    if (inlineIn) {
+      requestAnimationFrame(() => inlineIn.focus({ preventScroll: true }));
+      setTimeout(() => inlineIn.focus({ preventScroll: true }), 260);
+    }
   }
 }
 
@@ -2617,7 +2671,7 @@ function pulseExistingWire(wireIdx, color = "#7c3aed") {
   comet.style.strokeDasharray = `${dash} ${len}`;
   comet.style.strokeDashoffset = `${len}`;
   comet.getBoundingClientRect();
-  comet.style.transition = "stroke-dashoffset 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease";
+  comet.style.transition = "stroke-dashoffset 0.62s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease";
   comet.style.strokeDashoffset = `-${dash}`;
   setTimeout(() => {
     comet.style.opacity = "0";
@@ -2670,7 +2724,7 @@ async function playCausalWireTrace(res, citedIds = []) {
       pulseExistingWire(idx, w.color || "#7c3aed");
       glowCard(w.toNode, w.toNode === "out-verdict" && res.verdict === "ALLOWED");
     });
-    await new Promise((r) => setTimeout(r, 320));
+    await new Promise((r) => setTimeout(r, 560));
   }
 
   // 2. Reserve curved Bezier jump arcs strictly for Overrides / Conflicts (staggered cleanly)
@@ -2693,11 +2747,11 @@ async function playCausalWireTrace(res, citedIds = []) {
         { color: "#d97706", marker: "url(#ai-arrow-head-amber)", curveDir: -1 }
       );
       glowCard(ov.to);
-      await new Promise((r) => setTimeout(r, 220));
+      await new Promise((r) => setTimeout(r, 480));
     }
   }
 
-  scheduleAiFade(2500);
+  scheduleAiFade(3600);
 }
 
 function getOrCreateAiArrowStage() {
@@ -2755,7 +2809,7 @@ function shootCurvedAiArrow(svg, x1, y1, x2, y2, { color = "#7c3aed", marker = "
   path.style.strokeDasharray = `${len}`;
   path.style.strokeDashoffset = `${len}`;
   path.getBoundingClientRect();
-  path.style.transition = "stroke-dashoffset 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease";
+  path.style.transition = "stroke-dashoffset 0.68s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s ease";
   path.style.strokeDashoffset = "0";
 
   setTimeout(() => {
@@ -2766,8 +2820,8 @@ function shootCurvedAiArrow(svg, x1, y1, x2, y2, { color = "#7c3aed", marker = "
     ring.setAttribute("r", "4");
     ring.setAttribute("stroke", color);
     svg.appendChild(ring);
-    setTimeout(() => ring.remove(), 540);
-  }, 320);
+    setTimeout(() => ring.remove(), 600);
+  }, 600);
 
   setTimeout(() => {
     path.style.opacity = "0";
@@ -2827,7 +2881,7 @@ async function animateCanvasFix(conds, triggerBtn = null) {
       });
       badge.textContent = `✦ Verdict AI · ${c}`;
       badge.style.transform = `translate3d(${Math.round(tx + 10)}px, ${Math.round(ty - 32)}px, 0)`;
-      await new Promise((res) => setTimeout(res, 380));
+      await new Promise((res) => setTimeout(res, 680));
 
       badge.classList.add("is-clicking");
       setTimeout(() => badge.classList.remove("is-clicking"), 150);
@@ -2849,7 +2903,7 @@ async function animateCanvasFix(conds, triggerBtn = null) {
       const el = document.querySelector(`.node-card[data-node-id="cond-${CSS.escape(cc)}"]`);
       if (el) el.classList.add("ai-spot-node");
     });
-    await new Promise((res) => setTimeout(res, 200));
+    await new Promise((res) => setTimeout(res, 420));
   }
 
   // Curved emerald arrow + real-wire pulse to VerdictGraph Output
@@ -2866,7 +2920,7 @@ async function animateCanvasFix(conds, triggerBtn = null) {
     badge.classList.add("is-emerald");
     badge.textContent = currentState.lastRes?.verdict === "ALLOWED" ? "✦ Permitted" : "✦ Updated";
     badge.style.transform = `translate3d(${Math.round(vx + 10)}px, ${Math.round(vy - 34)}px, 0)`;
-    await new Promise((res) => setTimeout(res, 360));
+    await new Promise((res) => setTimeout(res, 680));
   }
   graphWires.forEach((w, idx) => {
     if (w.toNode === "out-verdict" || w.fromNode === "req-trigger") {
@@ -2904,7 +2958,7 @@ async function animateCanvasFix(conds, triggerBtn = null) {
       graph_result: finalRes,
     });
   }
-  scheduleAiFade(2500);
+  scheduleAiFade(3600);
 }
 
 function appendBotAnswerTurn(data) {
@@ -3051,7 +3105,7 @@ function focusCanvasNodeById(cid, sourceEl = null) {
   const proofCardsHtml =
     proofList.length > 0
       ? `<div class="proof-section">
-          <div class="proof-heading">Proof Rules (${proofList.length})</div>
+          <div class="proof-heading">Cited Rules (${proofList.length})</div>
           ${proofList
             .map((p) => {
               const eff = String(p.effect || "REQUIRE").toUpperCase();
@@ -3112,7 +3166,7 @@ function focusCanvasNodeById(cid, sourceEl = null) {
       : "");
   const traceToolsHtml = res && (res.active_clauses || []).length > 0
     ? `<details class="chat-trace-details">
-        <summary><span>[1/3] Intent → [2/3] Multi-Hop Graph → [3/3] Citation Audit</span><span>${res.latency_ms ?? 1} ms ▾</span></summary>
+        <summary><span>Graph Trace · Intent, Multi-Hop &amp; Citation Audit</span><span>${res.latency_ms ?? 1} ms ▾</span></summary>
         <div class="chat-trace-tools">
           <span class="chat-tool-pill">evaluateClaim()</span>
           ${minimalFixList.length ? `<span class="chat-tool-pill">solveMinimalSafeguardSet()</span>` : ""}
@@ -4862,6 +4916,7 @@ function setupPanZoom() {
   }
 
   vp.addEventListener("mousedown", (e) => {
+    if (document.body.classList.contains("is-bot-cache-center")) return;
     if (e.target.closest(UI_ISOLATION)) return;
     clearAiStage();
     if (_zoomRaf) {
@@ -5320,6 +5375,7 @@ async function exportAuditReport() {
   const setPickedFiles = async (fileList) => {
     const incoming = Array.from(fileList || []).filter(Boolean);
     if (!incoming.length) return;
+    closeQuickFolderModal();
     const uploadModalEl = document.getElementById("upload-modal");
     const wasModalHidden = Boolean(uploadModalEl && uploadModalEl.classList.contains("hidden"));
     modalTab = "file";
@@ -5427,11 +5483,62 @@ async function exportAuditReport() {
   document.getElementById("btn-close-modal").addEventListener("click", () => setModalOpen(false));
   document.getElementById("btn-view-uploaded").addEventListener("click", openPreviewModal);
   document.getElementById("btn-preview-uploaded").addEventListener("click", openPreviewModal);
-  document.getElementById("btn-change-uploaded").addEventListener("click", () => setModalOpen(true, "file"));
+function openQuickFolderModal() {
+  const qm = document.getElementById("quick-folder-modal");
+  if (!qm) return setModalOpen(true, "file");
+  document.body.classList.add("modal-open");
+  qm.classList.remove("hidden", "is-entering", "is-drag-over");
+  void qm.offsetWidth;
+  qm.classList.add("is-entering");
+}
+
+function closeQuickFolderModal() {
+  const qm = document.getElementById("quick-folder-modal");
+  if (!qm || qm.classList.contains("hidden")) return;
+  qm.classList.add("hidden");
+  qm.classList.remove("is-entering", "is-drag-over");
+  const uploadModalEl = document.getElementById("upload-modal");
+  const drawerEl = document.getElementById("drawer");
+  if (
+    (!uploadModalEl || uploadModalEl.classList.contains("hidden")) &&
+    (!drawerEl || drawerEl.classList.contains("hidden"))
+  ) {
+    document.body.classList.remove("modal-open");
+  }
+}
+
+  document.getElementById("btn-change-uploaded").addEventListener("click", openQuickFolderModal);
   document.getElementById("btn-prev-change").addEventListener("click", () => {
     closePreviewModal();
-    setModalOpen(true, "file");
+    openQuickFolderModal();
   });
+
+  const qfModal = document.getElementById("quick-folder-modal");
+  const qfBtn = document.getElementById("btn-quick-folder");
+  if (qfModal && qfBtn) {
+    qfBtn.addEventListener("click", () => {
+      const fileIn = document.getElementById("file-input");
+      if (fileIn) fileIn.click();
+    });
+    qfModal.addEventListener("click", (e) => {
+      if (e.target === qfModal) closeQuickFolderModal();
+    });
+    qfModal.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      qfModal.classList.add("is-drag-over");
+    });
+    qfModal.addEventListener("dragleave", (e) => {
+      if (e.target === qfModal) qfModal.classList.remove("is-drag-over");
+    });
+    qfModal.addEventListener("drop", (e) => {
+      e.preventDefault();
+      qfModal.classList.remove("is-drag-over");
+      closeQuickFolderModal();
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        setPickedFiles(e.dataTransfer.files);
+      }
+    });
+  }
   document.getElementById("btn-close-preview").addEventListener("click", closePreviewModal);
   document.addEventListener("click", (e) => {
     const fv = document.getElementById("floating-verdict");
@@ -5543,6 +5650,22 @@ async function exportAuditReport() {
   const floatAddBtn = document.getElementById("btn-float-add");
   if (floatAddBtn) floatAddBtn.addEventListener("click", () => setModalOpen(true, "file"));
   document.getElementById("btn-clear-canvas").addEventListener("click", clearCanvas);
+
+  const floatCtrls = document.querySelector(".float-controls");
+  const fcHandle = floatCtrls ? floatCtrls.querySelector(".fc-handle") : null;
+  if (floatCtrls && fcHandle) {
+    floatCtrls.addEventListener("mousedown", (e) => e.stopPropagation());
+    floatCtrls.addEventListener("wheel", (e) => e.stopPropagation(), { passive: true });
+    fcHandle.addEventListener("click", (e) => {
+      e.stopPropagation();
+      floatCtrls.classList.toggle("is-open");
+    });
+    document.addEventListener("mousedown", (e) => {
+      if (floatCtrls.classList.contains("is-open") && !floatCtrls.contains(e.target)) {
+        floatCtrls.classList.remove("is-open");
+      }
+    });
+  }
 
   const dockBtn = document.getElementById("dock-chat");
   if (dockBtn) {
