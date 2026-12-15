@@ -4704,12 +4704,12 @@ function renderDocumentModalContent(docId) {
   });
 
   box.innerHTML = `
-    <div class="cp-card" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <div class="cp-card cp-doc-hero" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
       <div>
-        <strong style="font-size:14px;font-weight:600;color:#ffffff">${esc(doc.label)}</strong>
-        <div class="mono-sm" style="margin-top:2px">${esc(doc.file_name)} · ${esc(doc.domain || "Policy")} · v${esc(doc.version || "1.0")}</div>
+        <strong class="cp-doc-hero-title">${esc(doc.label || doc.file_name)}</strong>
+        <div class="cp-doc-hero-meta">${esc(doc.file_name)} · ${esc(doc.domain || "Policy")} · v${esc(doc.version || "1.0")}</div>
       </div>
-      <span class="bento-pill is-hi">${clauses.length} rules</span>
+      <span class="bento-pill is-hi">${clauses.length} rule${clauses.length === 1 ? "" : "s"}</span>
     </div>
     <div class="cp-list">${clauses.map((c) => buildDocClauseItem(c, false)).join("")}</div>
   `;
@@ -4835,7 +4835,7 @@ async function refreshGraphData() {
             </span>
           </span>
           <span class="doc-row-right">
-            <span class="doc-count-pill">${docClauses.length} rules</span>
+            <span class="doc-count-pill">${docClauses.length} rule${docClauses.length === 1 ? "" : "s"}</span>
             <svg class="doc-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
           </span>
         </button>`;
@@ -5197,7 +5197,113 @@ async function bootstrap() {
     document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"))
   );
 
+function initFlowingScenarioMenu() {
+  const menu = document.querySelector(".dd-menu-right");
+  const dd = document.getElementById("dd-scenarios");
+  const trigger = dd ? dd.querySelector(".dd-trigger") : null;
+  const pills = Array.from(document.querySelectorAll(".dd-menu-right .dd-item.preset-pill"));
+
+  let ropeLayer = menu ? menu.querySelector(".dd-rope-layer") : null;
+  let ropeLine = null;
+  const ropeNodes = [];
+  if (menu && !ropeLayer) {
+    ropeLayer = document.createElement("div");
+    ropeLayer.className = "dd-rope-layer";
+    ropeLayer.setAttribute("aria-hidden", "true");
+    ropeLine = document.createElement("span");
+    ropeLine.className = "dd-rope-line";
+    ropeLayer.appendChild(ropeLine);
+    pills.forEach(() => {
+      const n = document.createElement("span");
+      n.className = "dd-rope-node";
+      ropeLayer.appendChild(n);
+      ropeNodes.push(n);
+    });
+    menu.prepend(ropeLayer);
+  }
+
+  const syncRopeGeometry = () => {
+    if (!menu || !trigger || !ropeLine || pills.length === 0) return;
+    const mRect = menu.getBoundingClientRect();
+    const tRect = trigger.getBoundingClientRect();
+    const ropeX = mRect.width > 0 ? Math.max(28, Math.min(mRect.width - 28, (tRect.left + tRect.width * 0.5) - mRect.left)) : 108;
+    const lastPill = pills[pills.length - 1];
+    ropeLine.style.left = `${(ropeX - 1).toFixed(1)}px`;
+    ropeLine.style.height = `${Math.max(24, lastPill.offsetTop).toFixed(1)}px`;
+    pills.forEach((p, idx) => {
+      const node = ropeNodes[idx];
+      if (!node) return;
+      node.style.left = `${ropeX.toFixed(1)}px`;
+      node.style.top = `${p.offsetTop.toFixed(1)}px`;
+    });
+  };
+  if (dd) {
+    dd.addEventListener("mouseenter", () => {
+      dd.classList.remove("is-pulling-up");
+      requestAnimationFrame(syncRopeGeometry);
+    });
+    dd.addEventListener("mouseleave", () => {
+      dd.classList.remove("is-pulling-up", "open");
+    });
+    dd.addEventListener("click", () => requestAnimationFrame(syncRopeGeometry));
+  }
+  window.addEventListener("resize", syncRopeGeometry);
+  requestAnimationFrame(syncRopeGeometry);
+
+  pills.forEach((item, idx) => {
+    if (item.querySelector(".fm-marquee")) return;
+    const tag = item.querySelector(".dd-tag")?.textContent?.trim() || "POLICY";
+    const title = item.querySelector("strong")?.textContent?.trim() || "SCENARIO";
+    const bgWord = `<span>${esc(title)} · ${esc(tag)}</span>`;
+    const marquee = document.createElement("div");
+    marquee.className = "fm-marquee";
+    marquee.setAttribute("aria-hidden", "true");
+    marquee.innerHTML = `<div class="fm-bg-track">${bgWord}${bgWord}${bgWord}${bgWord}</div>`;
+    item.appendChild(marquee);
+
+    const closestEdge = (e) => {
+      const r = item.getBoundingClientRect();
+      const topDist = Math.abs(e.clientY - r.top);
+      const botDist = Math.abs(r.bottom - e.clientY);
+      return topDist < botDist ? -102 : 102;
+    };
+
+    item.addEventListener("mouseenter", (e) => {
+      if (ropeNodes[idx]) ropeNodes[idx].classList.add("is-lit");
+      const startY = closestEdge(e);
+      marquee.style.transition = "none";
+      marquee.style.transform = `translate3d(0, ${startY}%, 0)`;
+      void marquee.offsetWidth;
+      marquee.style.transition = "transform 0.38s cubic-bezier(0.16, 1, 0.3, 1)";
+      marquee.style.transform = "translate3d(0, 0, 0)";
+    });
+
+    item.addEventListener("mousemove", (e) => {
+      const r = item.getBoundingClientRect();
+      const nx = (e.clientX - (r.left + r.width / 2)) / Math.max(1, r.width);
+      const ny = (e.clientY - (r.top + r.height / 2)) / Math.max(1, r.height);
+      item.style.transform = `translate3d(${(nx * 7).toFixed(1)}px, ${(ny * 3).toFixed(1)}px, 0)`;
+    });
+
+    item.addEventListener("mouseleave", (e) => {
+      if (ropeNodes[idx]) ropeNodes[idx].classList.remove("is-lit");
+      const endY = closestEdge(e);
+      item.style.transform = "translate3d(0, 0, 0)";
+      marquee.style.transition = "transform 0.34s cubic-bezier(0.16, 1, 0.3, 1)";
+      marquee.style.transform = `translate3d(0, ${endY}%, 0)`;
+    });
+
+    item.addEventListener("click", () => {
+      if (dd) {
+        dd.classList.remove("open");
+        dd.classList.add("is-pulling-up");
+      }
+    });
+  });
+}
+
   document.querySelectorAll(".preset-pill").forEach((p) => p.addEventListener("click", () => runTrap(p.dataset.trap)));
+  initFlowingScenarioMenu();
   const ultBtn = document.getElementById("btn-ultimate-workspace");
   if (ultBtn) ultBtn.addEventListener("click", openUltimateWorkspace);
   document.getElementById("dock-chat").addEventListener("click", () => toggleChatPanel());
