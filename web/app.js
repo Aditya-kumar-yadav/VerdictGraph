@@ -2562,10 +2562,10 @@ async function runAskQuestion(overrideQuestion = null) {
     const ansMood = moodForVerdict(data.graph_result?.verdict, Boolean(data.cache_hit), Boolean(data.refused));
     setBotMood(ansMood === "neutral" ? "happy" : ansMood, 3400);
     const fixConds = appendBotAnswerTurn(data);
-    const wantsAutoPermit = /\b(make\s+(this|it)\s+permitted|allow\s+access|permit\s+(this|it)|fix\s+(this|it)|unblock|enable\s+all|satisfy\s+all|what\s+if\s+.+\s+is\s+(satisfied|enabled|verified|on))\b/i.test(question);
+    const wantsAutoPermit = /\b(solve\s+(this|it|issue)|resolve\s+(this|it)|make\s+(this|it)\s+(permitted|allowed)|allow\s+access|grant\s+access|permit\s+(this|it)|fix\s+(this|it)|unblock|enable\s+all|satisfy\s+all|what\s+if\s+.+\s+is\s+(satisfied|enabled|verified|on))\b/i.test(question);
     if (wantsAutoPermit && Array.isArray(fixConds) && fixConds.length > 0) {
       const autoBtn = document.querySelector("#chat-messages .chat-msg:last-child .chat-sim-all-btn");
-      animateCanvasFix(fixConds, autoBtn);
+      animateCanvasFix(fixConds, autoBtn, { replay: false, skipSummaryCard: false });
     } else if (!data.refused && data.graph_result && (data.graph_result.active_clauses || []).length > 0) {
       playCausalWireTrace(data.graph_result, data.cited_clauses || []);
     }
@@ -2829,12 +2829,20 @@ function shootCurvedAiArrow(svg, x1, y1, x2, y2, { color = "#7c3aed", marker = "
   }, 2100);
 }
 
-async function animateCanvasFix(conds, triggerBtn = null) {
-  const list = (conds || []).filter((c) => c && !currentState.conditions.has(c));
+async function animateCanvasFix(conds, triggerBtn = null, opts = {}) {
+  const cleanConds = (conds || []).map((c) => String(c || "").trim()).filter(Boolean);
+  let list = cleanConds.filter((c) => !currentState.conditions.has(c));
+  if (list.length === 0 && opts.replay && cleanConds.length > 0) {
+    cleanConds.forEach((c) => currentState.conditions.delete(c));
+    await evaluateCurrentState();
+    await new Promise((r) => setTimeout(r, 180));
+    list = cleanConds;
+  }
   if (!list.length) {
     await evaluateCurrentState();
     if (triggerBtn) {
-      triggerBtn.textContent = currentState.lastRes?.verdict === "ALLOWED" ? "✓ Permitted on Canvas" : "✓ Simulated on Canvas";
+      triggerBtn.dataset.replayed = "1";
+      triggerBtn.textContent = "↻ Replay Fix";
     }
     return;
   }
@@ -2932,11 +2940,12 @@ async function animateCanvasFix(conds, triggerBtn = null) {
   setBotMood("happy", 3400);
   if (triggerBtn) {
     triggerBtn.disabled = false;
-    triggerBtn.textContent = currentState.lastRes?.verdict === "ALLOWED" ? "✓ Permitted on Canvas" : "✓ Simulated on Canvas";
+    triggerBtn.dataset.replayed = "1";
+    triggerBtn.textContent = "↻ Replay Fix";
   }
 
   const finalRes = currentState.lastRes;
-  if (finalRes) {
+  if (finalRes && !opts.skipSummaryCard) {
     const winIds = (finalRes.winning_clauses || []).map((w) => `[${w.id}]`).join(", ");
     const enabledList = list.map((c) => `\`${c}\``).join(", ");
     const explainText = finalRes.verdict === "ALLOWED"
@@ -3310,7 +3319,8 @@ function focusCanvasNodeById(cid, sourceEl = null) {
   if (simAllBtn) {
     simAllBtn.addEventListener("click", async () => {
       const conds = (simAllBtn.dataset.conds || "").split(",").map((s) => s.trim()).filter(Boolean);
-      await animateCanvasFix(conds, simAllBtn);
+      const isReplay = simAllBtn.dataset.replayed === "1";
+      await animateCanvasFix(conds, simAllBtn, { replay: isReplay, skipSummaryCard: isReplay });
     });
   }
 
@@ -3677,12 +3687,13 @@ function renderUploadedPill() {
   if (uploadedAsset.isImage && uploadedAsset.objectUrl) {
     thumb.innerHTML = `<img src="${uploadedAsset.objectUrl}" alt="Uploaded preview" />`;
   } else {
-    thumb.innerHTML = `<svg class="folder-svg" viewBox="0 0 36 30" fill="none">
-      <path d="M2 6C2 3.79086 3.79086 2 6 2H13.2C14.1 2 14.96 2.42 15.52 3.13L17.4 5.5H30C32.2091 5.5 34 7.29086 34 9.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V6Z" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="1.2"/>
-      <rect x="6" y="7" width="12" height="9" rx="1.8" transform="rotate(-5 6 7)" fill="#ffffff"/>
-      <rect x="17" y="6.5" width="12" height="9" rx="1.8" transform="rotate(4 17 6.5)" fill="#f8fafc"/>
-      <path d="M2 11.5C2 10.1193 3.11929 9 4.5 9H31.5C32.8807 9 34 10.1193 34 11.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V11.5Z" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
-    </svg>`;
+    thumb.innerHTML = `<span class="vf-folder vf-folder-pill" aria-hidden="true">
+      <span class="vf-folder-back"></span>
+      <span class="vf-file vf-sheet-1"><span class="vf-sheet-lines"><i></i><i></i><i></i></span></span>
+      <span class="vf-file vf-sheet-2"><span class="vf-sheet-lines"><i></i><i></i><i></i></span></span>
+      <span class="vf-file vf-sheet-3"><span class="vf-sheet-lines"><i></i><i></i></span></span>
+      <span class="vf-folder-front"></span>
+    </span>`;
   }
 }
 
@@ -4747,7 +4758,7 @@ function showDocHoverCard(docId, rowEl = null) {
 
   card.innerHTML = `
     <div class="dh-title">${esc(doc.label)}</div>
-    <div class="dh-meta">${esc(doc.domain || "Policy")} · v${esc(doc.version || "1.0")} · ${clauses.length} rules</div>
+    <div class="dh-meta">${esc(doc.domain || "Policy")} · v${esc(doc.version || "1.0")} · ${clauses.length} rule${clauses.length === 1 ? "" : "s"}</div>
     <div class="dh-stats">
       ${denies ? `<span class="nc-badge nb-deny">${denies} DENY</span>` : ""}
       ${allows ? `<span class="nc-badge nb-allow">${allows} ALLOW</span>` : ""}
@@ -4821,14 +4832,17 @@ async function refreshGraphData() {
     }
 
     listEl.innerHTML = filtered
-      .map((d) => {
+      .map((d, idx) => {
         const docClauses = fullGraph.nodes.filter((n) => n.type === "Clause" && n.doc_id === d.id);
         const hasDeny = docClauses.some((c) => c.effect === "DENY");
         const hasOverride = fullGraph.edges.some((e) => e.type === "OVERRIDES" && docClauses.some((c) => c.id === e.source));
-        const dotColor = hasDeny ? "#c94a4a" : hasOverride ? "#b8933e" : "#3d9e6f";
-        return `<button class="doc-row-item" type="button" data-doc-id="${esc(d.id)}">
+        const statusKey = hasDeny ? "deny" : hasOverride ? "override" : "allow";
+        const idxStr = String(idx + 1).padStart(2, "0");
+        return `<button class="doc-row-item is-status-${statusKey}" type="button" data-doc-id="${esc(d.id)}" data-status="${statusKey}" style="--ls-prox:0">
+          <span class="ls-marker" aria-hidden="true"></span>
           <span class="doc-row-left">
-            <span class="doc-color-dot" style="background:${dotColor}"></span>
+            <span class="ls-index">${idxStr}</span>
+            <span class="doc-status-rail" aria-hidden="true"></span>
             <span class="doc-row-text">
               <strong>${esc(d.label || d.file_name || d.id)}</strong>
               <small>${esc(d.file_name || d.id)}</small>
@@ -4846,9 +4860,62 @@ async function refreshGraphData() {
       row.addEventListener("mouseenter", () => showDocHoverCard(row.dataset.docId, row));
       row.addEventListener("click", (e) => {
         e.stopPropagation();
+        listEl.querySelectorAll(".doc-row-item.is-ls-active").forEach((el) => el.classList.remove("is-ls-active"));
+        row.classList.add("is-ls-active");
         openDocumentModal(row.dataset.docId);
       });
     });
+
+    if (!listEl.dataset.lsBound) {
+      listEl.dataset.lsBound = "1";
+      const RADIUS = 100;
+      let pointerY = null;
+      let rafId = 0;
+      const currents = new WeakMap();
+
+      const step = () => {
+        rafId = 0;
+        const rows = listEl.querySelectorAll(".doc-row-item");
+        let needsMore = false;
+        rows.forEach((row) => {
+          let target = 0;
+          if (pointerY !== null) {
+            const rect = row.getBoundingClientRect();
+            const centerY = rect.top + rect.height * 0.5;
+            const dist = Math.abs(pointerY - centerY);
+            if (dist < RADIUS) {
+              const t = 1 - dist / RADIUS;
+              target = 0.5 - 0.5 * Math.cos(Math.PI * t);
+            }
+          }
+          const prev = currents.has(row) ? currents.get(row) : 0;
+          const next = prev + (target - prev) * 0.22;
+          if (Math.abs(target - next) > 0.002) {
+            currents.set(row, next);
+            row.style.setProperty("--ls-prox", next.toFixed(4));
+            needsMore = true;
+          } else if (next !== prev) {
+            currents.set(row, target);
+            row.style.setProperty("--ls-prox", target.toFixed(4));
+          }
+          row.classList.toggle("is-ls-near", (currents.get(row) || 0) > 0.35);
+        });
+        if (needsMore) rafId = requestAnimationFrame(step);
+      };
+
+      const schedule = () => {
+        if (!rafId) rafId = requestAnimationFrame(step);
+      };
+
+      listEl.addEventListener("mousemove", (e) => {
+        pointerY = e.clientY;
+        schedule();
+      });
+      listEl.addEventListener("mouseleave", () => {
+        pointerY = null;
+        schedule();
+      });
+    }
   };
 
   renderDocRows("");
@@ -5237,13 +5304,18 @@ function initFlowingScenarioMenu() {
       node.style.top = `${p.offsetTop.toFixed(1)}px`;
     });
   };
+  let _pullUpLockUntil = 0;
   if (dd) {
     dd.addEventListener("mouseenter", () => {
+      if (Date.now() < _pullUpLockUntil) return;
       dd.classList.remove("is-pulling-up");
       requestAnimationFrame(syncRopeGeometry);
     });
     dd.addEventListener("mouseleave", () => {
-      dd.classList.remove("is-pulling-up", "open");
+      dd.classList.remove("open");
+      if (Date.now() >= _pullUpLockUntil) {
+        dd.classList.remove("is-pulling-up");
+      }
     });
     dd.addEventListener("click", () => requestAnimationFrame(syncRopeGeometry));
   }
@@ -5295,8 +5367,14 @@ function initFlowingScenarioMenu() {
 
     item.addEventListener("click", () => {
       if (dd) {
+        _pullUpLockUntil = Date.now() + 560;
         dd.classList.remove("open");
         dd.classList.add("is-pulling-up");
+        setTimeout(() => {
+          if (!dd.matches(":hover")) {
+            dd.classList.remove("is-pulling-up");
+          }
+        }, 580);
       }
     });
   });
