@@ -1288,8 +1288,27 @@ function renderNodesAndWires() {
       : "";
     const solverGlyph = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="3.5" r="1.3" fill="currentColor" stroke="none"/><line x1="12" y1="4.8" x2="12" y2="7.5"/><rect x="4.5" y="7.5" width="15" height="12" rx="5"/><path d="M2.5 11.5v4M21.5 11.5v4"/><circle cx="9.2" cy="13.5" r="1.4"/><circle cx="14.8" cy="13.5" r="1.4"/></svg>`;
     const wsGlyph = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></svg>`;
+    const floatActionLabel = n.clause
+      ? "Inspect Rule"
+      : n.kind === "condition"
+      ? "Ask What-If AI"
+      : n.kind === "control"
+      ? "Check Impact"
+      : n.verdictCard
+      ? "Judge Proof"
+      : n.clusterCard
+      ? "All Clauses"
+      : n.id === "in-trigger"
+      ? "Ask Verdict AI"
+      : "";
     const dotsHtml = dotsTitle
-      ? `<button class="nc-dots ${dotsKind === "solver" ? "is-solver-act" : "is-ws-act"}" type="button" title="${esc(dotsTitle)}">${dotsKind === "solver" ? solverGlyph : wsGlyph}</button>`
+      ? `<span class="nc-action-wrap">
+          <button class="nc-float-pop ${dotsKind === "solver" ? "is-solver-pop" : "is-ws-pop"}" type="button" title="${esc(dotsTitle)}">
+            ${dotsKind === "solver" ? solverGlyph : wsGlyph}
+            <span>${esc(floatActionLabel)}</span>
+          </button>
+          <button class="nc-dots ${dotsKind === "solver" ? "is-solver-act" : "is-ws-act"}" type="button" title="${esc(dotsTitle)}">${dotsKind === "solver" ? solverGlyph : wsGlyph}</button>
+        </span>`
       : "";
 
     let verdictEmblemHtml = "";
@@ -1328,6 +1347,14 @@ function renderNodesAndWires() {
     card.innerHTML = html;
 
     const dotsBtn = card.querySelector(".nc-dots");
+    const floatPopBtn = card.querySelector(".nc-float-pop");
+    if (floatPopBtn && dotsBtn) {
+      floatPopBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+      floatPopBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        dotsBtn.click();
+      });
+    }
     if (dotsBtn) {
       dotsBtn.addEventListener("mousedown", (e) => e.stopPropagation());
       dotsBtn.addEventListener("click", (e) => {
