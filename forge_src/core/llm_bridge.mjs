@@ -99,6 +99,7 @@ export async function extractStructuredWithLlm({
   apiKey = '',
   env = {},
   fetchFn = globalThis.fetch,
+  timeoutMs = null,
 }) {
   const cfg = resolveProviderFromKey(apiKey, env);
   if (!cfg || !fetchFn) return null;
@@ -163,17 +164,26 @@ export async function extractStructuredWithLlm({
       if (textFallback) parts.push({ text: `Document text:\n${textFallback.slice(0, 8000)}` });
       if (base64Image) parts.push({ inline_data: { mime_type: mimeType, data: base64Image } });
 
-      const timeoutMs = base64Image ? 10000 : 5000;
-      const res = await fetchFn(`${cfg.endpoint}?key=${encodeURIComponent(cfg.apiKey)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: { responseMimeType: 'application/json' },
-        }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
-      });
-      if (!res.ok) return null;
+      const effectiveTimeoutMs = Math.max(15000, Number(timeoutMs) || (base64Image ? 16000 : 15000));
+      let res = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          res = await fetchFn(`${cfg.endpoint}?key=${encodeURIComponent(cfg.apiKey)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts }],
+              generationConfig: { responseMimeType: 'application/json' },
+            }),
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(effectiveTimeoutMs) : undefined,
+          });
+          if (res.ok || (res.status !== 429 && res.status < 500)) break;
+        } catch (err) {
+          if (attempt === 1) throw err;
+        }
+        await new Promise((r) => setTimeout(r, 450));
+      }
+      if (!res || !res.ok) return null;
       const data = await res.json();
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
       const extracted = extractJsonObject(rawText);
@@ -195,6 +205,7 @@ export async function synthesizeGroundedAnswer({
   apiKey = '',
   env = {},
   fetchFn = globalThis.fetch,
+  timeoutMs = null,
 }) {
   const cfg = resolveProviderFromKey(apiKey, env);
   if (!cfg || !fetchFn) return null;

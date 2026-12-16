@@ -1,5 +1,5 @@
 app:
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/4c1dbdef-9626-495a-a5b6-80b40c7f4679
   runtime:
     name: nodejs22.x
 
@@ -30,7 +30,9 @@ modules:
   rovo:agent:
     - key: verdictgraph-compliance-officer
       name: VerdictGraph Compliance Officer
-      description: Audits Jira claims and releases against live Confluence policies, Teamwork Graph owners, and fail-closed compliance rules, with Jira ADF write-back.
+      description: Audits Jira claims and releases against live Confluence policies,
+        Teamwork Graph owners, and fail-closed compliance rules, with Jira ADF
+        write-back.
       prompt: |
         You are the VerdictGraph Compliance Officer.
         Follow the verdict-auditor skill strictly:
@@ -55,13 +57,17 @@ modules:
   rovo:skill:
     - key: verdict-auditor-skill
       name: verdict-auditor
-      description: Fail-closed citation verifier, permission-scoped api.asUser() policy trace, minimal safeguard hitting-set, and Jira ADF write-back guidance.
+      description: Fail-closed citation verifier, permission-scoped api.asUser()
+        policy trace, minimal safeguard hitting-set, and Jira ADF write-back
+        guidance.
       path: skills/verdict-auditor/SKILL.md
 
   rovo:mcp:
     - key: verdictgraph-mcp
       name: VerdictGraph MCP
-      description: Exposes deterministic multi-hop policy evaluation, override tracing, Teamwork Graph owner lookup, conflict auditing, Jira ADF write-back, and Markdown audit memo export.
+      description: Exposes deterministic multi-hop policy evaluation, override
+        tracing, Teamwork Graph owner lookup, conflict auditing, Jira ADF
+        write-back, and Markdown audit memo export.
       actions:
         - evaluate-claim
         - trace-overrides
@@ -75,7 +81,9 @@ modules:
     - key: evaluate-claim
       name: Evaluate Claim Verdict
       function: action-handler
-      description: Evaluates a Jira claim or release issue against live Confluence policies, returning ALLOWED/DENIED/AMBIGUOUS_CONFLICT, minimal safeguards, and verbatim line-range citations.
+      description: Evaluates a Jira claim or release issue against live Confluence
+        policies, returning ALLOWED/DENIED/AMBIGUOUS_CONFLICT, minimal
+        safeguards, and verbatim line-range citations.
       inputs:
         issueKey:
           title: Jira Issue Key
@@ -85,7 +93,8 @@ modules:
     - key: trace-overrides
       name: Trace Policy Overrides
       function: action-handler
-      description: Traces multi-hop OVERRIDES, REQUIRES, UNLESS, EXEMPTS, and CONFLICTS_WITH relationships for a policy clause.
+      description: Traces multi-hop OVERRIDES, REQUIRES, UNLESS, EXEMPTS, and
+        CONFLICTS_WITH relationships for a policy clause.
       inputs:
         clauseId:
           title: Policy Clause ID
@@ -95,7 +104,8 @@ modules:
     - key: check-teamwork-owners
       name: Check Teamwork Graph Owners
       function: action-handler
-      description: Queries Teamwork Graph via api.asUser() to resolve the Jira/Confluence owner responsible for each missing compliance control.
+      description: Queries Teamwork Graph via api.asUser() to resolve the
+        Jira/Confluence owner responsible for each missing compliance control.
       inputs:
         issueKey:
           title: Jira Issue Key
@@ -105,7 +115,8 @@ modules:
     - key: export-audit-memo
       name: Export Markdown Audit Memo
       function: action-handler
-      description: Generates a formatted Markdown compliance dossier with verdict, override chain, Teamwork Graph owners, and verbatim file:line citations.
+      description: Generates a formatted Markdown compliance dossier with verdict,
+        override chain, Teamwork Graph owners, and verbatim file:line citations.
       inputs:
         issueKey:
           title: Jira Issue Key
@@ -115,7 +126,9 @@ modules:
     - key: audit-policy-conflicts
       name: Audit Policy Conflicts
       function: action-handler
-      description: Scans the policy graph for circular OVERRIDES loops, unresolved contradictions, and unguarded exemptions (bounded pagination, default limit 10).
+      description: Scans the policy graph for circular OVERRIDES loops, unresolved
+        contradictions, and unguarded exemptions (bounded pagination, default
+        limit 10).
       inputs:
         limit:
           title: Max Results
@@ -125,7 +138,8 @@ modules:
     - key: post-verdict-comment
       name: Post Verdict to Jira Issue
       function: action-handler
-      description: Posts an Atlassian Document Format (ADF) verdict comment with missing safeguards and Teamwork Graph owner details onto the Jira issue.
+      description: Posts an Atlassian Document Format (ADF) verdict comment with
+        missing safeguards and Teamwork Graph owner details onto the Jira issue.
       inputs:
         issueKey:
           title: Jira Issue Key
@@ -135,7 +149,8 @@ modules:
     - key: create-remediation-subtask
       name: Create Remediation Sub-Task
       function: action-handler
-      description: Creates a linked Jira sub-task assigned to the Teamwork Graph owner for the highest-priority missing safeguard.
+      description: Creates a linked Jira sub-task assigned to the Teamwork Graph owner
+        for the highest-priority missing safeguard.
       inputs:
         issueKey:
           title: Jira Issue Key

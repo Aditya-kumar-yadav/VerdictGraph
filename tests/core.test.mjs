@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   buildJiraVerdictAdf,
   clausesFromLlmExtraction,
+  computeSha256,
   extractClausesDeterministic,
   groupSubClauses,
   inferClaimFromJiraIssue,
@@ -787,4 +788,82 @@ test('zero matched rules yields NO_MATCH (never AMBIGUOUS_CONFLICT) and canonica
   const best = selectRichestScenarioFocus(telemetryClauses, telemetryEdges);
   assert.equal(toCanonicalKey(best.actor), 'verifiedprovider');
   assert.equal(toCanonicalKey(best.action), 'sharetelemetrylog');
+});
+
+
+test('REQUIRE clause with empty requires synthesizes attestation guard and Gemini retries transient 429', async () => {
+  const reqClauses = [
+    {
+      id: 'POLICY-1',
+      title: 'Mandatory Vendor Attestation',
+      sourceDoc: 'Vendor_Policy.pdf',
+      lineRange: 'L1-L3',
+      verbatimQuote: 'ExternalContractor shall comply with Vendor_Policy attestation.',
+      actor: 'ExternalContractor',
+      actors: ['ExternalContractor'],
+      action: 'UseExternalLLM',
+      actions: ['UseExternalLLM'],
+      effect: 'REQUIRE',
+      priority: 60,
+      requiredControls: [],
+      whenControls: [],
+      unlessControls: [],
+      controls: [],
+    },
+  ];
+  const blocked = evaluateClaim(
+    { issueKey: 'REQ-1', actor: 'ExternalContractor', action: 'UseExternalLLM', evidenceFlags: [] },
+    reqClauses,
+    [],
+  );
+  assert.equal(blocked.verdict, 'DENIED');
+  assert.deepEqual(blocked.missingControls, ['POLICY_1_ATTESTED']);
+
+  const permitted = evaluateClaim(
+    { issueKey: 'REQ-2', actor: 'ExternalContractor', action: 'UseExternalLLM', evidenceFlags: ['POLICY_1_ATTESTED'] },
+    reqClauses,
+    [],
+  );
+  assert.equal(permitted.verdict, 'ALLOWED');
+  assert.deepEqual(permitted.missingControls, []);
+
+  let calls = 0;
+  const retryOut = await extractStructuredWithLlm({
+    filename: 'retry.pdf',
+    textFallback: 'Policy text',
+    env: { GEMINI_API_KEY: 'AIzaTestKey', GEMINI_MODEL: 'gemini-3.5-flash-lite' },
+    fetchFn: async () => {
+      calls += 1;
+      if (calls === 1) return { ok: false, status: 429, json: async () => ({}) };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: '{"clauses":[{"id":"R-1","effect":"DENY","actors":["Vendor"],"actions":["Export"],"requires":["CISO_SIGNOFF"],"verbatim_quote":"Policy text"}]}' }] } }],
+        }),
+      };
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(retryOut.extracted.clauses[0].id, 'R-1');
+});
+
+
+test('identical buffers share SHA-256 key and numbered prose groups cleanly with unless/written guards', () => {
+  const buf = Buffer.from('%PDF-1.4\n1. ExternalContractor must agree formally in writing before access.', 'utf8');
+  const first = extractClausesDeterministic({ filename: 'policy.pdf', text: buf.toString('utf8') });
+  const duplicate = extractClausesDeterministic({ filename: 'policy (1).pdf', text: buf.toString('utf8') });
+  assert.equal(computeSha256(buf), first.sha256);
+  assert.equal(first.sha256, duplicate.sha256);
+
+  const numberedProse = [
+    '1. ExternalContractor shall not export customer records. All transfers remain logged unless a formal agreement has been made.',
+    '2. Vendors must agree formally in writing before accessing telemetry.',
+  ].join(' ');
+  const parsed = extractClausesDeterministic({ filename: 'prose.pdf', text: numberedProse });
+  assert.equal(parsed.clauses.length, 2);
+  assert.equal(/^\d+\./.test(parsed.clauses[0].title), false);
+  assert.equal(/^\d+\./.test(parsed.clauses[1].title), false);
+  assert.equal(parsed.clauses[0].unlessControls.includes('FormalAgreementApproved'), true);
+  assert.equal(parsed.clauses[1].requiredControls.includes('WrittenAgreement'), true);
 });

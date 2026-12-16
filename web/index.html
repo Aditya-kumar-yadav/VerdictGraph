@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VerdictGraph — Build with Context. Ship with Confidence.</title>
-  <link rel="stylesheet" href="./styles.css?v=2026dq" />
+  <link rel="stylesheet" href="./styles.css?v=2026dt" />
 </head>
 <body>
   <header class="topbar">
@@ -103,6 +103,25 @@
             <span class="dd-row"><strong>Employee Anonymized Analytics</strong><span class="dd-tag t-green">Allowed</span></span>
             <small>InfoSec §1.5 permits redacted internal reporting</small>
           </button>
+        </div>
+      </div>
+
+      <div class="top-key-wrap">
+        <button id="btn-top-key" class="top-key-btn" type="button" title="Configure BYO API Key (Gemini / DeepSeek / OpenAI)">
+          <span class="top-key-dot" aria-hidden="true"></span>
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+          <span id="top-key-label">Key</span>
+        </button>
+        <div id="top-key-pop" class="top-key-pop hidden">
+          <div class="chat-key-row">
+            <span class="chat-key-lbl">BYO API Key</span>
+            <span id="top-key-badge" class="chat-key-badge">Zero-key / Server default</span>
+          </div>
+          <div class="chat-key-form">
+            <input id="top-key-input" type="password" placeholder="Gemini (AIza… / AQ.…), DeepSeek (bx-…), OpenAI (sk-…)" autocomplete="off" />
+            <button id="btn-top-key-save" class="mini-btn" type="button">Save</button>
+            <button id="btn-top-key-clear" class="mini-btn ghost" type="button">Clear</button>
+          </div>
         </div>
       </div>
 
@@ -561,7 +580,7 @@
     </div>
   </div>
 
-  <script src="./forge-bridge.js?v=2026dq"></script>
-  <script src="./app.js?v=2026dq"></script>
+  <script src="./forge-bridge.js?v=2026dt"></script>
+  <script src="./app.js?v=2026dt"></script>
 </body>
 </html>

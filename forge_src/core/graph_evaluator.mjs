@@ -586,9 +586,19 @@ export function auditPolicyConflicts(clauses, edges, limit = 10) {
  * deontic graph traversal (TRIGGERED_BY, UNLESS lifting, OVERRIDES chains, EXEMPTS,
  * circular cycle deadlock detection, and cross-doc precondition conflict checks).
  */
-export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
+export function evaluateClaim(claim, rawClauses = [], edges = [], extraOwners = {}) {
   const startNs = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const activeConditions = new Set(claim.evidenceFlags ?? []);
+  const clauses = rawClauses.map((c) => {
+    if (c.effect === 'REQUIRE' && (!c.requiredControls || c.requiredControls.length === 0)) {
+      const hasEdgeReq = edges.some((e) => e.from === c.id && e.type === 'REQUIRES');
+      if (!hasEdgeReq) {
+        const token = `${String(c.id || 'POLICY').replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}_ATTESTED`;
+        return { ...c, requiredControls: [token] };
+      }
+    }
+    return c;
+  });
   const clauseMap = new Map(clauses.map((c) => [c.id, c]));
 
   const overrideAdj = new Map();

@@ -101,7 +101,7 @@ async function runLlmWithFastEnvCircuit({ filename, textFallback, base64Image, m
   const cfg = resolveProviderFromKey(byoKey, process.env);
   if (!cfg) return null;
   if (!hasByo && cfg.provider !== 'gemini' && Date.now() < state.envLlmBlockedUntil) return null;
-  const maxWaitMs = hasByo || cfg.provider === 'gemini' ? 10500 : 2200;
+  const maxWaitMs = hasByo || cfg.provider === 'gemini' ? 18000 : 3000;
   const timer = new Promise((resolve) => setTimeout(() => resolve({ __timedOut: true }), maxWaitMs));
   const llmPromise = extractStructuredWithLlm({
     filename,
@@ -110,6 +110,7 @@ async function runLlmWithFastEnvCircuit({ filename, textFallback, base64Image, m
     mimeType,
     apiKey: String(byoKey || ''),
     env: process.env,
+    timeoutMs: maxWaitMs,
   });
   const res = await Promise.race([llmPromise, timer]);
   if (!res || res.__timedOut) {
@@ -259,7 +260,8 @@ async function renderPdfPagePngWindows(buffer, pageIndex0 = 0) {
 }
 
 async function extractPdfTextWithLayout(buffer, { allowOcr = true, filename = 'document.pdf', sha = '', byoKey = '', bypassCache = false } = {}) {
-  const cacheKey = sha ? `${sha}:${allowOcr ? 'ocr' : 'dig'}` : '';
+  const resolvedSha = sha || (buffer && buffer.length ? computeSha256(buffer) : '');
+  const cacheKey = resolvedSha ? `${resolvedSha}:${allowOcr ? 'ocr' : 'dig'}` : '';
   if (!bypassCache && cacheKey && state.pdfCache.has(cacheKey)) {
     return { ...state.pdfCache.get(cacheKey), cached: true };
   }
@@ -468,6 +470,9 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey, by
   }
 
   const displayFile = resolveDisplaySourceName(filename, text, llmOut?.extracted);
+  if (buffer && displayFile && displayFile !== filename) {
+    saveUploadedFileBuffer(displayFile, buffer);
+  }
   text = normalizeOcrSpacing(text);
 
   const norm = normalizeUploadedClaim({
@@ -917,6 +922,7 @@ const server = http.createServer(async (req, res) => {
               cache_hit: false,
               scanned_pdf: scannedPdf,
               engine: scannedPdf ? 'scanned_pdf · llm-on-compile' : 'llm-on-compile',
+              detail: 'Vision OCR ready on compile',
             });
           }
           return sendJson(res, 422, {

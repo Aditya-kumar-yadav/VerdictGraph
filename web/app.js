@@ -30,23 +30,46 @@ function inferProviderLabel(key) {
 
 let serverLlmConnected = false;
 
+function isValidByoKeyFormat(key) {
+  const k = String(key || "").trim();
+  if (!k) return false;
+  return k.startsWith("AIza") || k.startsWith("AQ.") || k.startsWith("sk-") || k.startsWith("bx-") || k.length >= 16;
+}
+
 function syncByoKeyUi() {
   const key = getStoredByoKey();
-  const hasAnyLlm = serverLlmConnected || Boolean(key);
+  const hasValidKey = isValidByoKeyFormat(key);
+  const hasAnyLlm = serverLlmConnected || hasValidKey;
   const btn = document.getElementById("btn-chat-key");
   const pop = document.getElementById("chat-key-pop");
   const badge = document.getElementById("chat-key-badge");
   const inp = document.getElementById("chat-key-input");
+  const topBtn = document.getElementById("btn-top-key");
+  const topLabel = document.getElementById("top-key-label");
+  const topBadge = document.getElementById("top-key-badge");
+  const topInp = document.getElementById("top-key-input");
+  const statusText = hasValidKey ? inferProviderLabel(key) : (serverLlmConnected ? "Server LLM Active" : "Zero-key / Server default");
+
   if (btn) {
+    btn.classList.remove("hidden");
     btn.classList.toggle("has-key", hasAnyLlm);
-    btn.classList.toggle("hidden", hasAnyLlm);
   }
-  if (hasAnyLlm && pop) pop.classList.add("hidden");
+  if (topBtn) {
+    topBtn.classList.toggle("has-key", hasAnyLlm);
+  }
+  if (topLabel) {
+    topLabel.textContent = hasValidKey ? "Key Ready" : (serverLlmConnected ? "LLM Ready" : "Key");
+  }
   if (badge) {
-    badge.textContent = key ? inferProviderLabel(key) : (serverLlmConnected ? "Server LLM Active" : "Zero-key / Server default");
+    badge.textContent = statusText;
     badge.classList.toggle("active", hasAnyLlm);
   }
-  if (inp && !inp.value && key) inp.value = key;
+  if (topBadge) {
+    topBadge.textContent = statusText;
+    topBadge.classList.toggle("active", hasAnyLlm);
+  }
+  if (inp && key && !inp.value) inp.value = key;
+  if (topInp && key && !topInp.value) topInp.value = key;
 }
 
 const TEAMWORK_OWNERS = {
@@ -1742,11 +1765,11 @@ function fitGraph(animate = false) {
   const vp = document.getElementById("canvas-viewport").getBoundingClientRect();
   const chatOpen = document.body.classList.contains("chat-open") && window.innerWidth > 820;
   const leftReserve = 24;
-  const rightReserve = chatOpen ? 438 : 24;
+  const rightReserve = chatOpen ? 438 : 48;
   const usableW = Math.max(320, vp.width - rightReserve - leftReserve);
   const verdictVisible = !document.getElementById("floating-verdict").classList.contains("hidden");
   const topReserve = verdictVisible ? 78 : 54;
-  const bottomReserve = 72;
+  const bottomReserve = 76;
   const usableH = Math.max(240, vp.height - topReserve - bottomReserve);
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -3794,10 +3817,11 @@ function openPreviewModal() {
   }
   const body = document.getElementById("prev-body");
   body.classList.toggle("is-pdf-body", Boolean(uploadedAsset.isPdf));
+  const pdfSrc = uploadedAsset.objectUrl || uploadedAsset.serverUrl || "#";
   if (uploadedAsset.isImage && (uploadedAsset.objectUrl || uploadedAsset.serverUrl)) {
     body.innerHTML = `<img src="${uploadedAsset.objectUrl || uploadedAsset.serverUrl}" alt="${esc(uploadedAsset.name)}" />`;
-  } else if (uploadedAsset.isPdf && fileHref !== "#") {
-    body.innerHTML = `<iframe class="prev-pdf" src="${fileHref}#view=FitH"></iframe>`;
+  } else if (uploadedAsset.isPdf && pdfSrc !== "#") {
+    body.innerHTML = `<iframe class="prev-pdf" src="${pdfSrc}#view=FitH"></iframe>`;
   } else {
     body.innerHTML = `<pre class="prev-text">${esc(uploadedAsset.previewText || "No text preview available.")}</pre>`;
   }
@@ -5497,6 +5521,51 @@ function initFlowingScenarioMenu() {
       syncByoKeyUi();
     })
     .catch(() => {});
+  const topKeyBtn = document.getElementById("btn-top-key");
+  const topKeyPop = document.getElementById("top-key-pop");
+  if (topKeyBtn && topKeyPop) {
+    topKeyBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      topKeyPop.classList.toggle("hidden");
+      if (!topKeyPop.classList.contains("hidden")) {
+        const inp = document.getElementById("top-key-input");
+        if (inp) inp.focus();
+      }
+    });
+    topKeyPop.addEventListener("click", (e) => e.stopPropagation());
+    document.addEventListener("click", () => topKeyPop.classList.add("hidden"));
+  }
+  const applyKeyChange = (val) => {
+    try {
+      if (val) localStorage.setItem("cg_byo_api_key", val);
+      else localStorage.removeItem("cg_byo_api_key");
+    } catch {}
+    const ci = document.getElementById("chat-key-input");
+    const ti = document.getElementById("top-key-input");
+    if (ci) ci.value = val;
+    if (ti) ti.value = val;
+    syncByoKeyUi();
+    apiFetch("/api/health")
+      .then((r) => r.json())
+      .then((h) => {
+        serverLlmConnected = Boolean(h && h.llm_connected);
+        syncByoKeyUi();
+      })
+      .catch(() => {});
+  };
+  const topSaveBtn = document.getElementById("btn-top-key-save");
+  if (topSaveBtn) {
+    topSaveBtn.addEventListener("click", () => {
+      const inp = document.getElementById("top-key-input");
+      applyKeyChange((inp ? inp.value : "").trim());
+      if (topKeyPop) topKeyPop.classList.add("hidden");
+    });
+  }
+  const topClearBtn = document.getElementById("btn-top-key-clear");
+  if (topClearBtn) {
+    topClearBtn.addEventListener("click", () => applyKeyChange(""));
+  }
+
   const keyBtn = document.getElementById("btn-chat-key");
   const keyPop = document.getElementById("chat-key-pop");
   if (keyBtn && keyPop) {
@@ -5512,37 +5581,13 @@ function initFlowingScenarioMenu() {
   if (saveKeyBtn) {
     saveKeyBtn.addEventListener("click", () => {
       const inp = document.getElementById("chat-key-input");
-      const val = (inp ? inp.value : "").trim();
-      try {
-        if (val) localStorage.setItem("cg_byo_api_key", val);
-        else localStorage.removeItem("cg_byo_api_key");
-      } catch {}
-      syncByoKeyUi();
-  apiFetch("/api/health")
-    .then((r) => r.json())
-    .then((h) => {
-      serverLlmConnected = Boolean(h && h.llm_connected);
-      syncByoKeyUi();
-    })
-    .catch(() => {});
+      applyKeyChange((inp ? inp.value : "").trim());
       if (keyPop) keyPop.classList.add("hidden");
     });
   }
   const clearKeyBtn = document.getElementById("btn-chat-key-clear");
   if (clearKeyBtn) {
-    clearKeyBtn.addEventListener("click", () => {
-      const inp = document.getElementById("chat-key-input");
-      if (inp) inp.value = "";
-      try { localStorage.removeItem("cg_byo_api_key"); } catch {}
-      syncByoKeyUi();
-  apiFetch("/api/health")
-    .then((r) => r.json())
-    .then((h) => {
-      serverLlmConnected = Boolean(h && h.llm_connected);
-      syncByoKeyUi();
-    })
-    .catch(() => {});
-    });
+    clearKeyBtn.addEventListener("click", () => applyKeyChange(""));
   }
 
   document.getElementById("btn-chat-clear").addEventListener("click", () => {
@@ -5812,6 +5857,12 @@ function closeQuickFolderModal() {
     });
   }
   document.getElementById("btn-close-preview").addEventListener("click", closePreviewModal);
+  const prevModalEl = document.getElementById("preview-modal");
+  if (prevModalEl) {
+    prevModalEl.addEventListener("click", (e) => {
+      if (e.target === prevModalEl) closePreviewModal();
+    });
+  }
   document.addEventListener("click", (e) => {
     const fv = document.getElementById("floating-verdict");
     if (fv && !fv.contains(e.target)) {

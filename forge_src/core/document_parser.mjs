@@ -98,8 +98,11 @@ export function isGarbledOcrText(flat = '') {
   const s = String(flat || '').trim();
   if (!s || !/\s/.test(s)) return true;
   const tokens = s.split(/\s+/);
-  // Reject 18+ consecutive lowercase letters (garbled OCR token mush)
-  if (tokens.some((tok) => /^[a-z]{18,}$/.test(tok.replace(/[^a-zA-Z]/g, '')))) {
+  const mushCount = tokens.filter((tok) => {
+    const cleaned = tok.replace(/[^a-zA-Z-]/g, '');
+    return cleaned.split('-').some((part) => /^[a-z]{24,}$/.test(part));
+  }).length;
+  if (mushCount > 0 && (tokens.length < 12 || mushCount / tokens.length > 0.15)) {
     return true;
   }
   const realWords = tokens.filter((tok) =>
@@ -108,12 +111,12 @@ export function isGarbledOcrText(flat = '') {
   if (realWords.length < 3) return true;
   // Reject heavy mixed-case OCR corruption like sEcURrry when no modal rule is present
   const erraticCount = realWords.filter((tok) => ERRATIC_OCR_CASE_RE.test(tok)).length;
-  if (erraticCount > 0 && !MODAL_VERB_RE.test(s)) return true;
+  if (erraticCount > 0 && !MODAL_VERB_RE.test(s) && (erraticCount >= 2 || erraticCount / realWords.length >= 0.25)) return true;
   if (erraticCount / realWords.length >= 0.3) return true;
 
   const nonWsChars = s.replace(/\s/g, '');
   const alnumCount = (nonWsChars.match(/[A-Za-z0-9]/g) || []).length;
-  if (nonWsChars.length > 0 && alnumCount / nonWsChars.length < 0.65) return true;
+  if (nonWsChars.length > 0 && alnumCount / nonWsChars.length < 0.5) return true;
   return false;
 }
 
@@ -731,16 +734,23 @@ export function parseFreeformDocument({
         }
       }
     }
-    // Split dense single-block prose if it contains multiple independent sentences
-    if (filtered.length === 1 && filtered[0][1].length > 220) {
+    if (filtered.length === 1) {
       const [sec, flat, ls] = filtered[0];
-      const sentences = flat
-        .split(/(?<=[.!?])\s+(?=[A-Z0-9\[])/)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 18 && (MODAL_VERB_RE.test(s) || EXPLICIT_DENY_RE.test(s) || EXPLICIT_ALLOW_RE.test(s)))
-        .slice(0, 8);
-      if (sentences.length > 1) {
-        filtered = sentences.map((sent, i) => [sec, sent, ls + i, ls + i]);
+      const numberedBlocks = flat
+        .split(/\s+(?=\d{1,2}\.\s+[A-Z])/)
+        .map((b) => b.trim())
+        .filter((b) => b.length > 18 && (MODAL_VERB_RE.test(b) || EXPLICIT_DENY_RE.test(b) || EXPLICIT_ALLOW_RE.test(b)));
+      if (numberedBlocks.length > 1) {
+        filtered = numberedBlocks.slice(0, 12).map((blk, i) => [sec, blk, ls + i, ls + i]);
+      } else if (flat.length > 220) {
+        const sentences = flat
+          .split(/(?<=[.!?])\s+(?=[A-Z0-9\[])/)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 18 && (MODAL_VERB_RE.test(s) || EXPLICIT_DENY_RE.test(s) || EXPLICIT_ALLOW_RE.test(s)))
+          .slice(0, 8);
+        if (sentences.length > 1) {
+          filtered = sentences.map((sent, i) => [sec, sent, ls + i, ls + i]);
+        }
       }
     }
     filtered.slice(0, 18).forEach(([sec, blk, ls, le], idx0) => {
@@ -781,10 +791,11 @@ export function parseFreeformDocument({
         heading = firstLine.slice(0, 64).replace(/^#+\s*/, '').trim() || cid;
       } else {
         cid = `${deriveClausePrefix(stem, secName, bodyText)}-${idx}`;
+        const cleanFirst = firstLine.replace(/^\d+\.?\s+/, '').replace(/^#+\s*/, '').trim();
         heading =
           secName && secName !== 'Imported Text' && secName !== 'Framework Control' && !secName.startsWith('Page ')
             ? secName
-            : firstLine.slice(0, 64).replace(/^#+\s*/, '').trim() || `Clause ${idx}`;
+            : cleanFirst.slice(0, 64) || `Clause ${idx}`;
       }
     }
 
@@ -847,6 +858,9 @@ export function parseFreeformDocument({
     }
 
     const requires = KNOWN_CONTROLS.filter((ctrl) => bodyText.toUpperCase().includes(ctrl));
+    if (/\b(?:agree\s+formally\s+in\s+writing|formal\s+written\s+agreement|in\s+writing)\b/i.test(bodyLow) && !requires.includes('WrittenAgreement')) {
+      requires.push('WrittenAgreement');
+    }
     Object.entries(CONDITION_KEYWORDS).forEach(([ck, pats]) => {
       if (pats.some((p) => p.test(bodyLow)) && !requires.includes(ck)) {
         requires.push(ck);
@@ -893,6 +907,12 @@ export function parseFreeformDocument({
           unlessControls.push(ck);
         }
       });
+      if (/\bformal\s+agreement\b/.test(umLow) && !unlessControls.includes('FormalAgreementApproved')) {
+        unlessControls.push('FormalAgreementApproved');
+      }
+      if (/\bwritten\s+agreement|in\s+writing\b/.test(umLow) && !unlessControls.includes('WrittenAgreement')) {
+        unlessControls.push('WrittenAgreement');
+      }
       splitCsv(um[1]).forEach((tokRaw) => {
         const tok = tokRaw.replace(/\.$/, '');
         if (tok && /^[A-Z][A-Za-z0-9_]+$/.test(tok) && !unlessControls.includes(tok)) {
