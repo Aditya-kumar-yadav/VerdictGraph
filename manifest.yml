@@ -29,7 +29,7 @@ modules:
 
   rovo:agent:
     - key: verdictgraph-compliance-officer
-      name: VerdictGraph Compliance Officer
+      name: VerdictGraph Auditor
       description: Audits Jira claims and releases against live Confluence policies,
         Teamwork Graph owners, and fail-closed compliance rules, with Jira ADF
         write-back.
@@ -60,15 +60,13 @@ modules:
       description: Fail-closed citation verifier, permission-scoped api.asUser()
         policy trace, minimal safeguard hitting-set, and Jira ADF write-back
         guidance.
-      path: skills/verdict-auditor/SKILL.md
+      source:
+        dir: skills/verdict-auditor
 
   rovo:mcp:
     - key: verdictgraph-mcp
       name: VerdictGraph MCP
-      description: Exposes deterministic multi-hop policy evaluation, override
-        tracing, Teamwork Graph owner lookup, conflict auditing, Jira ADF
-        write-back, and Markdown audit memo export.
-      actions:
+      tools:
         - evaluate-claim
         - trace-overrides
         - check-teamwork-owners
@@ -81,6 +79,7 @@ modules:
     - key: evaluate-claim
       name: Evaluate Claim Verdict
       function: action-handler
+      actionVerb: GET
       description: Evaluates a Jira claim or release issue against live Confluence
         policies, returning ALLOWED/DENIED/AMBIGUOUS_CONFLICT, minimal
         safeguards, and verbatim line-range citations.
@@ -93,6 +92,7 @@ modules:
     - key: trace-overrides
       name: Trace Policy Overrides
       function: action-handler
+      actionVerb: GET
       description: Traces multi-hop OVERRIDES, REQUIRES, UNLESS, EXEMPTS, and
         CONFLICTS_WITH relationships for a policy clause.
       inputs:
@@ -104,6 +104,7 @@ modules:
     - key: check-teamwork-owners
       name: Check Teamwork Graph Owners
       function: action-handler
+      actionVerb: GET
       description: Queries Teamwork Graph via api.asUser() to resolve the
         Jira/Confluence owner responsible for each missing compliance control.
       inputs:
@@ -115,6 +116,7 @@ modules:
     - key: export-audit-memo
       name: Export Markdown Audit Memo
       function: action-handler
+      actionVerb: GET
       description: Generates a formatted Markdown compliance dossier with verdict,
         override chain, Teamwork Graph owners, and verbatim file:line citations.
       inputs:
@@ -126,6 +128,7 @@ modules:
     - key: audit-policy-conflicts
       name: Audit Policy Conflicts
       function: action-handler
+      actionVerb: GET
       description: Scans the policy graph for circular OVERRIDES loops, unresolved
         contradictions, and unguarded exemptions (bounded pagination, default
         limit 10).
@@ -138,6 +141,7 @@ modules:
     - key: post-verdict-comment
       name: Post Verdict to Jira Issue
       function: action-handler
+      actionVerb: CREATE
       description: Posts an Atlassian Document Format (ADF) verdict comment with
         missing safeguards and Teamwork Graph owner details onto the Jira issue.
       inputs:
@@ -149,6 +153,7 @@ modules:
     - key: create-remediation-subtask
       name: Create Remediation Sub-Task
       function: action-handler
+      actionVerb: CREATE
       description: Creates a linked Jira sub-task assigned to the Teamwork Graph owner
         for the highest-priority missing safeguard.
       inputs:
@@ -163,15 +168,15 @@ modules:
           required: false
           description: Specific missing safeguard (e.g., CISO_SIGNOFF)
 
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: action-handler
+      handler: index.actionHandler
+
 resources:
   - key: verdict-ui
     path: web
-
-function:
-  - key: resolver
-    handler: forge_src/index.handler
-  - key: action-handler
-    handler: forge_src/index.actionHandler
 
 permissions:
   scopes:
@@ -179,11 +184,10 @@ permissions:
     - write:jira-work
     - read:confluence-content.all
     - write:confluence-content
-    - read:graph:jira
     - read:me
     - storage:app
   external:
     fetch:
       backend:
-        - https://llm.covexcode.com
-        - https://generativelanguage.googleapis.com
+        - address: llm.covexcode.com
+        - address: generativelanguage.googleapis.com
