@@ -29,7 +29,9 @@ import {
   compareFlatRagVsGraph,
   evaluateClaim,
   runBenchmark24,
+  selectRichestScenarioFocus,
   solveMinimalSafeguardSet,
+  toCanonicalKey,
 } from '../forge_src/core/graph_evaluator.mjs';
 
 test('multi-hop OVERRIDES evaluation and minimal safeguard hitting-set', () => {
@@ -620,8 +622,8 @@ test('universal clause ID extraction (MHS-9.1 vs CLAUSE-1) and 3-hop OVERRIDES c
   const vis = clausesFromLlmExtraction('MHS-POL-9.0.png', {
     clauses: [
       { id: 'CLAUSE-1', title: 'Clause MHS-9.1 (BASELINE PROHIBITION)', effect: 'DENY', actors: ['ExternalContractor'], actions: ['AccessUnmaskedPhi'], verbatim_quote: 'Clause MHS-9.1: ExternalContractor shall not access unmasked PHI.' },
-      { id: 'MHS-9.2', title: 'Clause MHS-9.2 (EXCEPTION)', effect: 'ALLOW', actors: ['ExternalContractor'], actions: ['Export'], requires: ['PHI_REDACTED', 'DPA_EXECUTED'], overrides: ['MHS-9.1'], verbatim_quote: 'Notwithstanding MHS-9.1, ExternalContractor may export.' },
-      { id: 'MHS-9.3', title: 'Clause MHS-9.3 (EXECUTIVE GATE)', effect: 'REQUIRE', actors: ['ExternalContractor'], actions: ['Release'], requires: ['CISO_SIGNOFF', 'HSM_TOKENIZED'], overrides: ['MHS-9.2'], verbatim_quote: 'Supersedes MHS-9.2; requires CISO_SIGNOFF and HSM_TOKENIZED.' },
+      { id: 'MHS-9.2', title: 'Clause MHS-9.2 (EXCEPTION)', effect: 'ALLOW', actors: ['ExternalContractor'], actions: ['AccessUnmaskedPhi:Export'], requires: ['PHI_REDACTED', 'DPA_EXECUTED'], overrides: ['MHS-9.1'], verbatim_quote: 'Notwithstanding MHS-9.1, ExternalContractor may export.' },
+      { id: 'MHS-9.3', title: 'Clause MHS-9.3 (EXECUTIVE GATE)', effect: 'REQUIRE', actors: ['ExternalContractor'], actions: ['AccessUnmaskedPhi:Release'], requires: ['CISO_SIGNOFF', 'HSM_TOKENIZED'], overrides: ['MHS-9.2'], verbatim_quote: 'Supersedes MHS-9.2; requires CISO_SIGNOFF and HSM_TOKENIZED.' },
     ],
   });
   assert.equal(vis.clauses[0].id, 'MHS-9.1');
@@ -630,4 +632,159 @@ test('universal clause ID extraction (MHS-9.1 vs CLAUSE-1) and 3-hop OVERRIDES c
   const ev = evaluateClaim({ issueKey: 'MHS-1', actor: 'ExternalContractor', action: 'AccessUnmaskedPhi', evidenceFlags: [] }, vis.clauses, vis.edges);
   assert.deepEqual(ev.activeClauses.map((c) => c.id).sort(), ['MHS-9.1', 'MHS-9.2', 'MHS-9.3']);
   assert.equal(ev.overrideChain.length >= 2, true);
+});
+
+
+test('scoped overrides, hierarchical action matching, unreachable guard pruning, and valid edge endpoints', () => {
+  const vngClauses = [
+    {
+      id: 'VNG-1.1',
+      title: 'Baseline External LLM Ban',
+      sourceDoc: 'Vanguard_AI.pdf',
+      lineRange: 'L1-L5',
+      verbatimQuote: 'ExternalContractor shall not UseExternalLLM without CISO_SIGNOFF.',
+      actor: 'ExternalContractor',
+      actors: ['ExternalContractor'],
+      action: 'UseExternalLLM',
+      actions: ['UseExternalLLM'],
+      effect: 'DENY',
+      priority: 60,
+      requiredControls: ['CISO_SIGNOFF'],
+      whenControls: [],
+      unlessControls: [],
+      controls: [],
+    },
+    {
+      id: 'VNG-1.2',
+      title: 'Production Model Deployment Override',
+      sourceDoc: 'Vanguard_AI.pdf',
+      lineRange: 'L6-L12',
+      verbatimQuote: 'Notwithstanding VNG-1.1, ExternalContractor may DeployModel with HSM_TOKENIZED.',
+      actor: 'ExternalContractor',
+      actors: ['ExternalContractor'],
+      action: 'DeployModel',
+      actions: ['DeployModel'],
+      effect: 'ALLOW',
+      priority: 115,
+      requiredControls: ['HSM_TOKENIZED'],
+      whenControls: [],
+      unlessControls: [],
+      controls: [],
+    },
+    {
+      id: 'VNG-1.3',
+      title: 'Unrelated Legacy Rule',
+      sourceDoc: 'Legacy_Doc.pdf',
+      lineRange: 'L1-L3',
+      verbatimQuote: 'Vendors require LEGACY_AUDIT_TOKEN for ExportPII.',
+      actor: 'Vendor',
+      actors: ['Vendor'],
+      action: 'ExportPII',
+      actions: ['ExportPII'],
+      effect: 'DENY',
+      priority: 60,
+      requiredControls: ['LEGACY_AUDIT_TOKEN'],
+      whenControls: [],
+      unlessControls: [],
+      controls: [],
+    },
+  ];
+  const vngEdges = [
+    { id: 'e-ov', from: 'VNG-1.2', to: 'VNG-1.1', type: 'OVERRIDES' },
+    { id: 'e-self', from: 'VNG-1.1', to: 'VNG-1.1', type: 'OVERRIDES' },
+  ];
+
+  // (a) Out-of-scope VNG-1.2 (DeployModel) must NOT override VNG-1.1 (UseExternalLLM)
+  const evScoped = evaluateClaim(
+    { issueKey: 'VNG-CHK-1', actor: 'ExternalContractor', action: 'UseExternalLLM', evidenceFlags: [] },
+    vngClauses,
+    vngEdges,
+  );
+  assert.equal(evScoped.verdict, 'DENIED');
+  assert.equal(evScoped.overriddenClauseIds.includes('VNG-1.1'), false);
+  assert.deepEqual(evScoped.activeClauses.map((c) => c.id), ['VNG-1.1']);
+
+  // (b) Hierarchical/prefix action match works and prunes unrelated guards (LEGACY_AUDIT_TOKEN / HSM_TOKENIZED)
+  const evPrefix = evaluateClaim(
+    { issueKey: 'VNG-CHK-2', actor: 'ExternalContractor', action: 'UseExternalLLM:GPT4', evidenceFlags: [] },
+    vngClauses,
+    vngEdges,
+  );
+  assert.equal(evPrefix.verdict, 'DENIED');
+  assert.deepEqual(evPrefix.requiredControls, ['CISO_SIGNOFF']);
+  assert.equal(evPrefix.requiredControls.includes('LEGACY_AUDIT_TOKEN'), false);
+  assert.equal(evPrefix.requiredControls.includes('HSM_TOKENIZED'), false);
+
+  // (c) Every emitted overrideChain edge has both endpoints present in active/claim node set and no self-loops
+  const validNodeIds = new Set(['VNG-CHK-2', ...evPrefix.activeClauses.map((c) => c.id)]);
+  for (const hop of evPrefix.overrideChain) {
+    assert.notEqual(hop.fromId, hop.toId);
+    assert.equal(validNodeIds.has(hop.fromId), true);
+    assert.equal(validNodeIds.has(hop.toId), true);
+  }
+});
+
+
+test('zero matched rules yields NO_MATCH (never AMBIGUOUS_CONFLICT) and canonical PascalCase dropdown tokens match clauses', () => {
+  const telemetryClauses = [
+    {
+      id: 'TEL-1',
+      title: 'Telemetry Log Baseline',
+      sourceDoc: 'Telemetry_Policy.pdf',
+      lineRange: 'L1-L4',
+      verbatimQuote: 'Verified providers shall not share telemetry logs without DPA_EXECUTED.',
+      actor: 'verified_providers',
+      actors: ['verified_providers'],
+      action: 'share-telemetry-log',
+      actions: ['share-telemetry-log'],
+      effect: 'DENY',
+      priority: 60,
+      requiredControls: ['DPA_EXECUTED'],
+      whenControls: [],
+      unlessControls: [],
+      controls: [],
+    },
+    {
+      id: 'TEL-2',
+      title: 'Telemetry Log Exception',
+      sourceDoc: 'Telemetry_Policy.pdf',
+      lineRange: 'L5-L9',
+      verbatimQuote: 'Notwithstanding TEL-1, VerifiedProvider may ShareTelemetryLogs with CISO_SIGNOFF.',
+      actor: 'VerifiedProvider',
+      actors: ['VerifiedProvider'],
+      action: 'ShareTelemetryLogs',
+      actions: ['ShareTelemetryLogs'],
+      effect: 'ALLOW',
+      priority: 115,
+      requiredControls: ['CISO_SIGNOFF'],
+      whenControls: [],
+      unlessControls: [],
+      controls: [],
+    },
+  ];
+  const telemetryEdges = [{ id: 'e-tel', from: 'TEL-2', to: 'TEL-1', type: 'OVERRIDES' }];
+
+  const noMatch = evaluateClaim(
+    { issueKey: 'TEL-0', actor: 'UnknownGuest', action: 'DeleteDatabase', evidenceFlags: [] },
+    telemetryClauses,
+    telemetryEdges,
+  );
+  assert.equal(noMatch.verdict, 'NO_MATCH');
+  assert.deepEqual(noMatch.conflicts, []);
+  assert.deepEqual(noMatch.missingControls, []);
+
+  assert.equal(toCanonicalKey('VerifiedProvider'), toCanonicalKey('verified_providers'));
+  assert.equal(toCanonicalKey('ShareTelemetryLogs'), toCanonicalKey('share-telemetry-log'));
+
+  const matched = evaluateClaim(
+    { issueKey: 'TEL-CHK', actor: 'VerifiedProvider', action: 'ShareTelemetryLogs', evidenceFlags: [] },
+    telemetryClauses,
+    telemetryEdges,
+  );
+  assert.equal(matched.verdict, 'DENIED');
+  assert.deepEqual(matched.activeClauses.map((c) => c.id).sort(), ['TEL-1', 'TEL-2']);
+
+  const best = selectRichestScenarioFocus(telemetryClauses, telemetryEdges);
+  assert.equal(toCanonicalKey(best.actor), 'verifiedprovider');
+  assert.equal(toCanonicalKey(best.action), 'sharetelemetrylog');
 });

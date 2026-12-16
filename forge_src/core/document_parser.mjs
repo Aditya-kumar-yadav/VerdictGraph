@@ -971,6 +971,7 @@ export function parseFreeformDocument({
   const validClauseIds = new Set(clauses.map((c) => c.id));
   const verifiedEdges = edges.filter(
     (e) =>
+      e.from !== e.to &&
       (validClauseIds.has(e.from) || /^(?:POL|PRIV|GDPR|FIN|PCI|SOC|HIPAA|SEC)-/i.test(e.from)) &&
       (validClauseIds.has(e.to) || /^(?:POL|PRIV|GDPR|FIN|PCI|SOC|HIPAA|SEC)-/i.test(e.to)),
   );
@@ -1037,6 +1038,7 @@ export function verifyLlmClausesAgainstSource(clauses = [], sourceText = '') {
   if (!normSource) {
     return { clauses: Array.isArray(clauses) ? clauses : [], rejectedCount: 0 };
   }
+  const compactSource = normSource.replace(/\s+/g, '');
   const sourceTokens = new Set(normSource.split(' ').filter((w) => w.length >= 3));
   const verified = [];
   let rejectedCount = 0;
@@ -1047,7 +1049,8 @@ export function verifyLlmClausesAgainstSource(clauses = [], sourceText = '') {
       rejectedCount += 1;
       continue;
     }
-    if (normSource.includes(normQuote)) {
+    const compactQuote = normQuote.replace(/\s+/g, '');
+    if (normSource.includes(normQuote) || (compactQuote.length >= 8 && compactSource.includes(compactQuote))) {
       verified.push({ ...c, quoteVerified: true });
       continue;
     }
@@ -1064,6 +1067,31 @@ export function verifyLlmClausesAgainstSource(clauses = [], sourceText = '') {
     }
   }
   return { clauses: verified, rejectedCount };
+}
+
+export function extractControlOwnersFromText(text = '') {
+  const owners = {};
+  const lines = String(text || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const pipeMatch = /^([A-Za-z][A-Za-z0-9_]{2,})\s*\|\s*([A-Z]{2,10}-[A-Z0-9.-]+)\s*\|\s*(.+)$/.exec(line);
+    if (pipeMatch) {
+      const control = pipeMatch[1].trim();
+      const ownerName = pipeMatch[3].trim();
+      if (!/^(?:control|token|approver|owner)$/i.test(control) && ownerName && !/^(?:approver|owner)/i.test(ownerName)) {
+        owners[control] = { control, ownerName, role: 'Policy Approver', team: 'Uploaded Policy' };
+      }
+      continue;
+    }
+    const tabMatch = /^([A-Z][A-Z0-9_]{3,})\s{2,}(?:[A-Z]{2,10}-[A-Z0-9.-]+\s{2,})?([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,3}(?:\s*\([^)]+\))?)$/.exec(line);
+    if (tabMatch) {
+      const control = tabMatch[1].trim();
+      const ownerName = tabMatch[2].trim();
+      owners[control] = { control, ownerName, role: 'Policy Approver', team: 'Uploaded Policy' };
+    }
+  }
+  return owners;
 }
 
 /**
@@ -1186,7 +1214,7 @@ export function clausesFromLlmExtraction(filename, extracted, textHint = '') {
       });
     });
     const validVisIds = new Set(clauses.map((c) => c.id));
-    const cleanVisEdges = edges.filter((e) => validVisIds.has(e.from) && validVisIds.has(e.to));
+    const cleanVisEdges = edges.filter((e) => e.from !== e.to && validVisIds.has(e.from) && validVisIds.has(e.to));
     propagateOverrideScope(clauses, cleanVisEdges);
     return { clauses, edges: cleanVisEdges };
   }

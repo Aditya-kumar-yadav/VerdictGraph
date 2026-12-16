@@ -121,14 +121,15 @@ export async function extractStructuredWithLlm({
 
   try {
     if (cfg.provider === 'covexcode') {
-      const userContent = base64Image
+      const hasRasterImage = Boolean(base64Image && mimeType !== 'application/pdf');
+      const userContent = hasRasterImage
         ? [
             { type: 'text', text: `${prompt}\nFilename: ${filename}\nText:\n${textFallback.slice(0, 8000)}` },
             { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Image}` } },
           ]
         : `${prompt}\nFilename: ${filename}\nText:\n${textFallback.slice(0, 8000)}`;
 
-      const timeoutMs = base64Image ? 10000 : 5000;
+      const timeoutMs = hasRasterImage ? 10000 : 5000;
       const res = await fetchFn(`${cfg.endpoint}/chat/completions`, {
         method: 'POST',
         headers: {

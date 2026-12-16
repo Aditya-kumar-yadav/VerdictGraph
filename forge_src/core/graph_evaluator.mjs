@@ -368,10 +368,49 @@ function clauseActions(c) {
   return Array.isArray(c?.actions) && c.actions.length ? c.actions : [c?.action].filter(Boolean);
 }
 
+export function toCanonicalKey(val = '') {
+  let s = String(val || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  if (s.length > 3 && s.endsWith('s') && !s.endsWith('ss')) {
+    s = s.slice(0, -1);
+  }
+  return s;
+}
+
+function actorMatches(clauseActor, queryActor) {
+  if (!clauseActor || !queryActor) return false;
+  if (clauseActor === '*' || clauseActor === queryActor) return true;
+  return toCanonicalKey(clauseActor) === toCanonicalKey(queryActor);
+}
+
+function actionMatches(clauseAction, queryAction) {
+  if (!clauseAction || !queryAction) return false;
+  if (clauseAction === '*' || clauseAction === queryAction) return true;
+  const rawCa = String(clauseAction).toLowerCase();
+  const rawQa = String(queryAction).toLowerCase();
+  if (
+    rawQa.startsWith(`${rawCa}:`) ||
+    rawQa.startsWith(`${rawCa}/`) ||
+    rawQa.startsWith(`${rawCa}.`) ||
+    rawQa.startsWith(`${rawCa}_`) ||
+    rawCa.startsWith(`${rawQa}:`) ||
+    rawCa.startsWith(`${rawQa}/`) ||
+    rawCa.startsWith(`${rawQa}.`) ||
+    rawCa.startsWith(`${rawQa}_`)
+  ) {
+    return true;
+  }
+  const ca = toCanonicalKey(clauseAction);
+  const qa = toCanonicalKey(queryAction);
+  if (ca === qa) return true;
+  return ca.length >= 4 && qa.startsWith(ca);
+}
+
 function matchesScope(c, actor, action) {
   const acts = clauseActors(c);
   const actions = clauseActions(c);
-  return (acts.includes(actor) || acts.includes('*')) && (actions.includes(action) || actions.includes('*'));
+  const actorOk = acts.some((a) => actorMatches(a, actor));
+  const actionOk = actions.some((a) => actionMatches(a, action));
+  return actorOk && actionOk;
 }
 
 function listIntersect(a, b) {
@@ -401,6 +440,7 @@ function findOverrideCycles(clauses, overrideAdj, allowedIds = null) {
   function dfs(start, curr, path) {
     if (path.length > 6) return;
     for (const next of overrideAdj.get(curr) ?? []) {
+      if (next === curr) continue;
       if (allowedIds && !allowedIds.has(next)) continue;
       if (next === start && path.length >= 2) {
         const key = [...path].sort().join('|');
@@ -566,12 +606,14 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
   // Include full multi-hop OVERRIDES chain connected to matching clauses for the active actor
   const matchingIds = new Set(matchingBase.map((c) => c.id));
   const GENERIC_OVERRIDE_ACTORS = new Set(['Unspecified', 'Organization', 'All Staff', 'Any', '']);
-  const GENERIC_OVERRIDE_ACTIONS = new Set(['Unspecified', 'ComplyWithPolicy', 'GENERAL_ACTION', '']);
+  const GENERIC_OVERRIDE_ACTIONS = new Set(['Unspecified', 'ComplyWithPolicy', 'GENERAL_ACTION', '*', '']);
   const actorMatchesOrGeneric = (c) =>
     !c.actor ||
     GENERIC_OVERRIDE_ACTORS.has(c.actor) ||
-    (c.actors ?? [c.actor]).includes(claim.actor) ||
-    (c.actors ?? []).some((a) => GENERIC_OVERRIDE_ACTORS.has(a));
+    clauseActors(c).some((a) => GENERIC_OVERRIDE_ACTORS.has(a) || actorMatches(a, claim.actor));
+  const actionMatchesOrGeneric = (c) =>
+    GENERIC_OVERRIDE_ACTIONS.has(c.action || '') ||
+    clauseActions(c).some((a) => GENERIC_OVERRIDE_ACTIONS.has(a) || actionMatches(a, claim.action));
   let added = true;
   while (added) {
     added = false;
@@ -579,14 +621,14 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
       if (e.type !== 'OVERRIDES') continue;
       if (matchingIds.has(e.to) && !matchingIds.has(e.from)) {
         const overClause = clauseMap.get(e.from);
-        if (overClause && (actorMatchesOrGeneric(overClause) || GENERIC_OVERRIDE_ACTIONS.has(overClause.action || ''))) {
+        if (overClause && actorMatchesOrGeneric(overClause) && actionMatchesOrGeneric(overClause)) {
           matchingIds.add(overClause.id);
           matchingBase.push(overClause);
           added = true;
         }
       } else if (matchingIds.has(e.from) && !matchingIds.has(e.to)) {
         const baseClause = clauseMap.get(e.to);
-        if (baseClause && actorMatchesOrGeneric(baseClause)) {
+        if (baseClause && actorMatchesOrGeneric(baseClause) && actionMatchesOrGeneric(baseClause)) {
           matchingIds.add(baseClause.id);
           matchingBase.push(baseClause);
           added = true;
@@ -599,7 +641,7 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
   if (matchingBase.length === 0) {
     return {
       issueKey: claim.issueKey,
-      verdict: 'AMBIGUOUS_CONFLICT',
+      verdict: 'NO_MATCH',
       confidenceScore: 40,
       governingClause: null,
       winningClauses: [],
@@ -608,11 +650,13 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
       inactiveClauses: [],
       tieredClauses: [],
       overrideChain: [],
+      overriddenClauseIds: [],
+      conflicts: [],
       requiredControls: [],
-      missingControls: ['MAP_POLICY_CLAUSE'],
-      minimalSafeguardSet: ['MAP_POLICY_CLAUSE'],
+      missingControls: [],
+      minimalSafeguardSet: [],
       controlOwners: [],
-      blindSpots: [`No explicit coverage in graph for (${claim.actor}, ${claim.action}).`],
+      blindSpots: [`No policy clauses govern (${claim.actor}, ${claim.action}).`],
       cycles: [],
       summary: `No policy clauses govern actor '${claim.actor}' performing '${claim.action}'.`,
       latencyMs: 1,
@@ -663,7 +707,7 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
   const overrideChain = [];
   for (const c of effectiveClauses) {
     for (const e of edges) {
-      if (e.from === c.id && e.type === 'OVERRIDES' && (effectiveIds.has(e.to) || liftedIds.has(e.to))) {
+      if (e.from === c.id && e.to !== c.id && e.type === 'OVERRIDES' && (effectiveIds.has(e.to) || liftedIds.has(e.to))) {
         const target = clauseMap.get(e.to);
         supersededIds.add(e.to);
         overrideChain.push({
@@ -699,7 +743,7 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
   const overriddenClauseIds = new Set();
   for (const c of effectiveClauses) {
     for (const e of edges) {
-      if (e.from === c.id && e.type === 'OVERRIDES' && (effectiveIds.has(e.to) || liftedIds.has(e.to))) {
+      if (e.from === c.id && e.to !== c.id && e.type === 'OVERRIDES' && (effectiveIds.has(e.to) || liftedIds.has(e.to))) {
         const reqsSatisfied = (c.requiredControls ?? []).every((r) => activeConditions.has(r));
         if (c.effect !== 'ALLOW' || reqsSatisfied) {
           overriddenClauseIds.add(e.to);
@@ -901,6 +945,7 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
     tieredClauses,
     overrideChain: fullChain,
     overriddenClauseIds: Array.from(overriddenClauseIds),
+    conflicts: verdict === 'AMBIGUOUS_CONFLICT' ? winningClauses.map((c) => c.id) : [],
     requiredControls,
     missingControls,
     minimalSafeguardSet: missingControls,
@@ -909,6 +954,44 @@ export function evaluateClaim(claim, clauses, edges, extraOwners = {}) {
     cycles: activeCycles.map((c) => c.cycle),
     latencyMs,
   };
+}
+
+export function selectRichestScenarioFocus(clauses = [], edges = []) {
+  const pairs = [];
+  const seen = new Set();
+  for (const c of clauses) {
+    const acts = clauseActors(c).filter((a) => a && a !== '*' && a !== 'Unspecified');
+    const actions = clauseActions(c).filter((a) => a && a !== '*' && a !== 'Unspecified');
+    for (const actor of acts) {
+      for (const action of actions) {
+        const key = `${toCanonicalKey(actor)}::${toCanonicalKey(action)}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          pairs.push({ actor, action });
+        }
+      }
+    }
+  }
+  if (pairs.length === 0) {
+    return {
+      actor: clauses[0]?.actor || 'Unspecified',
+      action: clauses[0]?.action || 'Unspecified',
+    };
+  }
+  let best = pairs[0];
+  let bestScore = -1;
+  for (const pair of pairs) {
+    const ev = evaluateClaim({ issueKey: 'FOCUS', actor: pair.actor, action: pair.action, evidenceFlags: [] }, clauses, edges);
+    const ovCount = (ev.overrideChain || []).filter((h) => h.relation === 'OVERRIDES').length;
+    const matchedCount = (ev.activeClauses || []).length;
+    const hasVerdict = ev.verdict !== 'NO_MATCH' ? 1 : 0;
+    const score = hasVerdict * 1000 + ovCount * 100 + matchedCount;
+    if (score > bestScore) {
+      bestScore = score;
+      best = pair;
+    }
+  }
+  return best;
 }
 
 export function traceOverrides(clauseId, clauses, edges) {

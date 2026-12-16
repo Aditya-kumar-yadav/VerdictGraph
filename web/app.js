@@ -921,16 +921,10 @@ function buildScenarioFlowGraph(res, cmp) {
     );
   }
 
-  // Gather relevant conditions sorted by attached source-clause y position to minimize wire crossings
-  const condSet = new Set(currentState.conditions);
+  const condSet = new Set();
   activeClauses.forEach((c) => {
     (c.requires || []).forEach((k) => condSet.add(k));
-    (c.triggered_by || []).forEach((k) => condSet.add(k));
     (c.unless_conds || []).forEach((k) => condSet.add(k));
-  });
-  (res.blind_spots || []).forEach((b) => {
-    const m = b.match(/needs ([^)]+)\)/);
-    if (m) m[1].split(",").forEach((k) => condSet.add(k.trim()));
   });
   const avgCondY = (cond) => {
     let sum = 0;
@@ -1105,15 +1099,11 @@ function buildScenarioFlowGraph(res, cmp) {
     });
   });
 
-  // Final Outcome Verdict Card on far right (Column 4) with +70px curve gutter
   const hasRightColNodes = relevantConds.length > 0 || relevantCtrls.length > 0;
   const verdictX = condX + (relevantConds.length > 0 ? condCols * 360 + 70 : hasRightColNodes ? 360 + 70 : 50);
-  const vCls = res.verdict === "ALLOWED" ? "nb-allow" : res.verdict === "DENIED" ? "nb-deny" : "nb-req";
-  const vCol = res.verdict === "ALLOWED" ? "v-green" : res.verdict === "DENIED" ? "v-red" : "v-amber";
-  const vTone = isDenied ? "tone-deny" : isConflict ? "tone-cause" : res.verdict === "ALLOWED" ? "tone-allow" : "";
+  const vp = deriveVerdictPresentation(res);
   const vecTop = cmp && cmp.vector_baseline.top_hits && cmp.vector_baseline.top_hits[0];
 
-  const verdictBadge = res.verdict === "AMBIGUOUS_CONFLICT" ? "CONFLICT" : res.verdict;
   const verdictSub = [];
   if (hiddenClauseCount > 0) {
     verdictSub.push({ key: "Scope", value: `+${hiddenClauseCount} in Evidence`, valClass: "v-amber" });
@@ -1131,20 +1121,20 @@ function buildScenarioFlowGraph(res, cmp) {
     kind: "verdict",
     floatTag: "Outcome",
     verdictCard: true,
-    cardTone: vTone,
+    cardTone: vp.tone,
     x: verdictX,
     y: 230,
     headerIcon: NODE_ICONS.verdict,
     headerTitle: "VerdictGraph Output",
-    badge: verdictBadge,
-    badgeClass: vCls,
+    badge: vp.badge,
+    badgeClass: vp.badgeClass,
     rows: [
-      { key: "Verdict", value: res.verdict, valClass: vCol, inPort: "in-verdict", portColor: isDenied ? "p-red" : isConflict ? "p-amber" : "p-green" },
+      { key: "Verdict", value: vp.verdict, valClass: vp.valClass, inPort: "in-verdict", portColor: vp.portColor },
     ],
     subLabel: verdictSub.length > 0 ? "Comparison" : null,
     subRows: verdictSub,
     footerKey: "Duration",
-    footerVal: `${res.latency_ms} ms`,
+    footerVal: `${vp.durationMs} ms`,
   });
 
   // Connect displayed winning clause(s) -> verdict card
@@ -1173,13 +1163,15 @@ function buildScenarioFlowGraph(res, cmp) {
       toNode: "out-verdict",
       isPrimary: true,
       label: "NO_MATCH",
-      color: WIRE_COLORS.VERDICT_CONFLICT,
-      kind: "override",
+      color: "#94a3b8",
+      kind: "normal",
       reason: "Select a matching Actor & Action to evaluate policy clauses",
     });
   }
 
-  return { nodes, wires };
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const validWires = wires.filter((w) => w.fromNode && w.toNode && nodeMap.has(w.fromNode) && nodeMap.has(w.toNode));
+  return { nodes, wires: validWires };
 }
 
 function wireClassFor(w) {
@@ -1387,6 +1379,10 @@ function renderNodesAndWires() {
       sel.addEventListener("mousedown", (e) => e.stopPropagation());
       sel.addEventListener("change", (e) => {
         currentState[e.target.dataset.field] = e.target.value;
+        currentState.conditions = new Set();
+        selectedNodeId = null;
+        hoveredNodeId = null;
+        manualNodePos.clear();
         evaluateCurrentState();
       });
     });
@@ -1683,12 +1679,14 @@ function drawWires() {
     });
   });
 
+  const nodeBoxMap = new Map(cardBoxes.map((b) => [b.id, b]));
   const laneState = { top: 0, bot: 0, side: 0, bus: 0 };
   const frag = document.createDocumentFragment();
   graphWires.forEach((w, idx) => {
+    if (!w.fromNode || !w.toNode || !nodeBoxMap.has(w.fromNode) || !nodeBoxMap.has(w.toNode)) return;
     const p1 = portCache.get(w.from);
     const p2 = portCache.get(w.to);
-    if (!p1 || !p2) return;
+    if (!p1 || !p2 || !Number.isFinite(p1.x) || !Number.isFinite(p1.y) || !Number.isFinite(p2.x) || !Number.isFinite(p2.y)) return;
 
     const d = buildRoutedWirePath(p1, p2, w, cardBoxes, laneState);
 
@@ -1743,11 +1741,13 @@ function fitGraph(animate = false) {
   if (graphNodes.length === 0) return;
   const vp = document.getElementById("canvas-viewport").getBoundingClientRect();
   const chatOpen = document.body.classList.contains("chat-open") && window.innerWidth > 820;
-  const rightReserve = chatOpen ? 438 : 28;
-  const usableW = Math.max(320, vp.width - rightReserve - 48);
+  const leftReserve = 24;
+  const rightReserve = chatOpen ? 438 : 24;
+  const usableW = Math.max(320, vp.width - rightReserve - leftReserve);
   const verdictVisible = !document.getElementById("floating-verdict").classList.contains("hidden");
   const topReserve = verdictVisible ? 78 : 54;
-  const usableH = Math.max(240, vp.height - topReserve - 36);
+  const bottomReserve = 72;
+  const usableH = Math.max(240, vp.height - topReserve - bottomReserve);
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const domCards = new Map();
@@ -1766,7 +1766,7 @@ function fitGraph(animate = false) {
   const gw = maxX - minX;
   const gh = maxY - minY;
   const scale = Math.max(0.38, Math.min(1.0, Math.min(usableW / gw, usableH / gh)));
-  const destX = 24 + (usableW - gw * scale) / 2 - minX * scale;
+  const destX = leftReserve + (usableW - gw * scale) / 2 - minX * scale;
   const destY = topReserve + Math.max(0, (usableH - gh * scale) / 2) - minY * scale;
 
   if (animate) {
@@ -1816,19 +1816,76 @@ function clearCanvas() {
 
 let _fvActiveBranch = null;
 
+function deriveVerdictPresentation(res) {
+  const verdict = res?.verdict || "NO_MATCH";
+  const durationMs = Number.isFinite(Number(res?.latency_ms)) ? Number(res.latency_ms) : 0;
+  if (verdict === "ALLOWED") {
+    return {
+      verdict,
+      durationMs,
+      pillClass: "is-allow",
+      shortLabel: "Permitted",
+      title: "Action Permitted",
+      note: "All required safeguards active",
+      badge: "ALLOWED",
+      badgeClass: "nb-allow",
+      valClass: "v-green",
+      tone: "tone-allow",
+      portColor: "p-green",
+    };
+  }
+  if (verdict === "DENIED") {
+    return {
+      verdict,
+      durationMs,
+      pillClass: "is-deny",
+      shortLabel: "Denied",
+      title: "Action Denied",
+      note: "Blocked by active DENY rule",
+      badge: "DENIED",
+      badgeClass: "nb-deny",
+      valClass: "v-red",
+      tone: "tone-deny",
+      portColor: "p-red",
+    };
+  }
+  if (verdict === "AMBIGUOUS_CONFLICT") {
+    return {
+      verdict,
+      durationMs,
+      pillClass: "is-conflict",
+      shortLabel: "Conflict",
+      title: "Rule Conflict",
+      note: "No OVERRIDES precedence edge",
+      badge: "CONFLICT",
+      badgeClass: "nb-req",
+      valClass: "v-amber",
+      tone: "tone-cause",
+      portColor: "p-amber",
+    };
+  }
+  return {
+    verdict: "NO_MATCH",
+    durationMs,
+    pillClass: "is-conflict",
+    shortLabel: "No Match",
+    title: "No Active Rule",
+    note: "Trigger conditions not met",
+    badge: "NO_MATCH",
+    badgeClass: "nb-req",
+    valClass: "v-amber",
+    tone: "tone-cause",
+    portColor: "p-amber",
+  };
+}
+
 function updateSidePanels(res, cmp = null) {
   document.getElementById("empty-canvas").classList.add("hidden");
   document.body.classList.remove("is-empty-canvas");
   const fv = document.getElementById("floating-verdict");
   fv.classList.remove("hidden", "is-deny", "is-allow", "is-conflict", "is-open");
-  fv.classList.add(res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict");
-
-  const statusMeta =
-    res.verdict === "ALLOWED"
-      ? { shortLabel: "Permitted", title: "Action Permitted", note: "All required safeguards active" }
-      : res.verdict === "DENIED"
-      ? { shortLabel: "Denied", title: "Action Denied", note: "Blocked by active DENY rule" }
-      : { shortLabel: "Conflict", title: "Rule Conflict", note: "No OVERRIDES precedence edge" };
+  const statusMeta = deriveVerdictPresentation(res);
+  fv.classList.add(statusMeta.pillClass);
 
   const leadClause = (res.winning_clauses && res.winning_clauses[0]) || (res.active_clauses && res.active_clauses[0]);
   const citeLabel = leadClause ? `${leadClause.file_name}:${leadClause.line_ref}` : "Teamwork Graph";
@@ -1864,7 +1921,7 @@ function updateSidePanels(res, cmp = null) {
         <span class="fv-dot" aria-hidden="true"></span>
         <span class="fv-heading">${esc(statusMeta.title)}</span>
       </div>
-      <span class="fv-ms">${res.latency_ms} ms</span>
+      <span class="fv-ms">${statusMeta.durationMs} ms</span>
     </div>
     <div class="fv-kv-list">
       <div class="fv-kv-row">
@@ -1925,7 +1982,7 @@ function updateSidePanels(res, cmp = null) {
   const cypherPaneHtml = `
     <div class="fv-drop-head">
       <span class="fv-heading">VerdictGraph Trace</span>
-      <span class="fv-ms">${res.latency_ms} ms</span>
+      <span class="fv-ms">${statusMeta.durationMs} ms</span>
     </div>
     <div class="fv-cypher-wrap">
       <pre class="fv-cypher-pre">${esc(res.cypher || "// No Cypher trace")}</pre>
@@ -4313,6 +4370,10 @@ async function restoreUploadedHomeGraph() {
     return;
   }
   closeDrawer();
+  selectedNodeId = null;
+  hoveredNodeId = null;
+  manualNodePos.clear();
+  currentState.conditions = new Set();
   const data = uploadedHomeData;
   const facets = (fullGraph && fullGraph.facets) || { actors: [], actions: [] };
   if (

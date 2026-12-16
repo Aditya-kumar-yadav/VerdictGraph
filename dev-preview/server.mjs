@@ -18,6 +18,7 @@ import {
   clausesFromLlmExtraction,
   computeSha256,
   extractClausesDeterministic,
+  extractControlOwnersFromText,
   normalizeOcrSpacing,
   normalizeUploadedClaim,
   passesOcrQualityGate,
@@ -35,6 +36,7 @@ import {
   compareFlatRagVsGraph,
   evaluateClaim,
   runBenchmark24,
+  selectRichestScenarioFocus,
 } from '../forge_src/core/graph_evaluator.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -66,6 +68,7 @@ const state = {
   ocrCache: new Map(),
   pdfCache: new Map(),
   uploadedFiles: new Map(),
+  extraOwners: {},
   envLlmBlockedUntil: 0,
 };
 
@@ -420,11 +423,18 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey, by
       extracted = extractClausesDeterministic({ filename, text });
     }
     if (text.trim() && passesOcrQualityGate(text) && canTryEnvLlm(byoKey) && resolveProviderFromKey(byoKey, process.env)) {
+      const provCfg = resolveProviderFromKey(byoKey, process.env);
+      const sendNativePdf =
+        lowerName.endsWith('.pdf') &&
+        provCfg?.provider === 'gemini' &&
+        buffer &&
+        buffer.length > 0 &&
+        buffer.length < 4 * 1024 * 1024;
       llmOut = await runLlmWithFastEnvCircuit({
         filename,
         textFallback: text,
-        base64Image: null,
-        mimeType: 'text/plain',
+        base64Image: sendNativePdf ? buffer.toString('base64') : null,
+        mimeType: sendNativePdf ? 'application/pdf' : 'text/plain',
         byoKey,
       });
       let llmExtracted = clausesFromLlmExtraction(filename, llmOut?.extracted);
@@ -436,10 +446,14 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey, by
           edges: llmExtracted.edges.filter((e) => validIds.has(e.from) && validIds.has(e.to)),
         };
       }
-      if (llmExtracted.clauses.length > 0 && (extracted.clauses.length === 0 || llmExtracted.clauses.length >= extracted.clauses.length)) {
+      if (llmExtracted.clauses.length > 0) {
         extracted = llmExtracted;
       }
       if (llmOut?.provider && extracted.clauses.length > 0) provider = llmOut.provider;
+    }
+    const parsedOwners = extractControlOwnersFromText(text);
+    if (Object.keys(parsedOwners).length > 0) {
+      Object.assign(state.extraOwners, parsedOwners);
     }
   }
 
@@ -488,6 +502,7 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey, by
   const focusConditions = (Array.isArray(norm.claim.evidenceFlags) ? norm.claim.evidenceFlags : []).filter(
     (f) => !(isPolicyText && ruleReqSet.has(f)),
   );
+  const bestFocus = selectRichestScenarioFocus(extracted.clauses, state.edges);
   const result = {
     ok: true,
     file: displayFile,
@@ -503,8 +518,8 @@ async function processUploadedPayload(filename, buffer, textOverride, byoKey, by
     },
     uploaded_docs: [{ file: displayFile, clause_count: uiClauses.length }],
     focus: {
-      actor: focusClause?.actors?.[0] || norm.claim.actor,
-      action: focusClause?.actions?.[0] || norm.claim.action,
+      actor: bestFocus.actor !== 'Unspecified' ? bestFocus.actor : (focusClause?.actors?.[0] || norm.claim.actor),
+      action: bestFocus.action !== 'Unspecified' ? bestFocus.action : (focusClause?.actions?.[0] || norm.claim.action),
       conditions: focusConditions,
     },
   };
@@ -632,7 +647,7 @@ function buildGraphPayload() {
         ]),
       ),
     },
-    owners: TEAMWORK_OWNER_MAP,
+    owners: { ...TEAMWORK_OWNER_MAP, ...state.extraOwners },
   };
 }
 
@@ -648,7 +663,7 @@ function mapEvaluationForUi(actor, action, conditions) {
     action,
     evidenceFlags: conditions,
   };
-  const ev = evaluateClaim(claim, state.clauses, state.edges);
+  const ev = evaluateClaim(claim, state.clauses, state.edges, state.extraOwners);
   const matching = state.clauses.filter((c) => {
     const acts = c.actors?.length ? c.actors : [c.actor];
     const actions = c.actions?.length ? c.actions : [c.action];
